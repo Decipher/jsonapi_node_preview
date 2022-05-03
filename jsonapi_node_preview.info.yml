@@ -2,7 +2,7 @@ name: JSON:API Node Preview
 type: module
 description: Exposes node previews in JSON:API.
 package: Web services
-core_version_requirement: ^9
+core_version_requirement: ">=9"
 dependencies:
   - drupal:node
   - drupal:jsonapi
