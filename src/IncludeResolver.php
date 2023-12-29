@@ -107,7 +107,7 @@ class IncludeResolver extends BaseIncludeResolver {
           // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
           // When in preview, use the already loaded entity from fields,
           // instead of loading them from database.
-          $references[$target_type][$field_item->get($field_item::mainPropertyName())->getValue()] = $in_preview ? $field_item->entity : NULL;
+          $references[$target_type][$field_item->get($field_item::mainPropertyName())->getValue()][] = $in_preview ? $field_item->entity : NULL;
           // CUSTOM MODIFICATION ENDS.
         }
       }
