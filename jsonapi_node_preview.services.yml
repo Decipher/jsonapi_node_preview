@@ -3,7 +3,8 @@ services:
   jsonapi.normalization_cacher:
     class: Drupal\jsonapi_node_preview\EventSubscriber\ResourceObjectNormalizationCacher
     calls:
-      - ['setRenderCache', ['@render_cache']]
+      - ['setVariationCache', ['@variation_cache.jsonapi_normalizations']]
+      - ['setRequestStack', ['@request_stack']]
     tags:
       - { name: event_subscriber }
 
