@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview;
 
 use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
@@ -32,6 +34,10 @@ class IncludeResolver extends BaseIncludeResolver {
    * $in_preview parameter. Due to IncludeResolver::resolve() being marked
    * internal, keep in sync with that method whenever it changes.
    *
+   * @param \Drupal\jsonapi\JsonApiResource\ResourceObject|\Drupal\jsonapi\JsonApiResource\ResourceObjectData $data
+   *   The data from which to resolve includes.
+   * @param string $include_parameter
+   *   A comma-separated list of relationship paths.
    * @param bool $in_preview
    *   A flag to tell whether data is in preview mode.
    *
@@ -55,19 +61,24 @@ class IncludeResolver extends BaseIncludeResolver {
    * Search for "// CUSTOM MODIFICATION" to easily keep track of changed lines
    * in this method.
    *
+   * @param array $include_tree
+   *   A subset of the include tree.
+   * @param \Drupal\jsonapi\JsonApiResource\Data $data
+   *   The data from which to resolve includes.
+   * @param \Drupal\jsonapi\JsonApiResource\Data|null $includes
+   *   (internal) Already accumulated included data.
    * @param bool $in_preview
    *   A flag to tell whether data is in preview mode.
    *
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
-  protected function resolveIncludeTree(array $include_tree, Data $data, Data $includes = NULL, bool $in_preview = FALSE) {
-    $includes = is_null($includes) ? new IncludedData([]) : $includes;
+  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL, bool $in_preview = FALSE) {
+    $includes ??= new IncludedData([]);
     foreach ($include_tree as $field_name => $children) {
       $references = [];
       foreach ($data as $resource_object) {
         // Some objects in the collection may be LabelOnlyResourceObjects or
         // EntityAccessDeniedHttpException objects.
-        assert($resource_object instanceof ResourceIdentifierInterface);
         $public_field_name = $resource_object->getResourceType()->getPublicName($field_name);
 
         if ($resource_object instanceof LabelOnlyResourceObject) {
@@ -104,7 +115,6 @@ class IncludeResolver extends BaseIncludeResolver {
         foreach ($field_list as $field_item) {
           assert($field_item instanceof EntityReferenceItem);
           // CUSTOM MODIFICATION STARTS.
-          // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
           // When in preview, use the already loaded entity from fields,
           // instead of loading them from database.
           $references[$target_type][$field_item->get($field_item::mainPropertyName())->getValue()][] = $in_preview ? $field_item->entity : NULL;
@@ -112,9 +122,6 @@ class IncludeResolver extends BaseIncludeResolver {
         }
       }
       // CUSTOM MODIFICATION STARTS.
-      // foreach ($references as $target_type => $ids) {
-      //   $entity_storage = $this->entityTypeManager->getStorage($target_type);
-      //   $targeted_entities = $entity_storage->loadMultiple(array_unique($ids));
       foreach ($references as $target_type => $id_group) {
         // Create a sorted array of targeted entities. Entities already loaded
         // from $references are added to $targeted_entities, while missing
@@ -123,7 +130,8 @@ class IncludeResolver extends BaseIncludeResolver {
         // second step.
         $targeted_entities = [];
         $ids = [];
-        foreach ($id_group as $id => $entity) {
+        foreach ($id_group as $id => $entities) {
+          $entity = $entities[0] ?? NULL;
           if ($entity instanceof EntityInterface) {
             $targeted_entities[$id] = $entity;
           }
@@ -151,12 +159,8 @@ class IncludeResolver extends BaseIncludeResolver {
           }
         }
         // CUSTOM MODIFICATION ENDS.
-        $access_checked_entities = array_map(function (EntityInterface $entity) {
-          return $this->entityAccessChecker->getAccessCheckedResourceObject($entity);
-        }, $targeted_entities);
-        $targeted_collection = new IncludedData(array_filter($access_checked_entities, function (ResourceIdentifierInterface $resource_object) {
-          return !$resource_object->getResourceType()->isInternal();
-        }));
+        $access_checked_entities = array_map(fn(EntityInterface $entity) => $this->entityAccessChecker->getAccessCheckedResourceObject($entity), $targeted_entities);
+        $targeted_collection = new IncludedData(array_filter($access_checked_entities, fn(ResourceIdentifierInterface $resource_object): bool => !$resource_object->getResourceType()->isInternal()));
         $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection), $in_preview);
       }
     }

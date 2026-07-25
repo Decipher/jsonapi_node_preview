@@ -1,5 +1,9 @@
 <?php
 
+// phpcs:ignoreFile Generic.NamingConventions.ConstructorName.OldStyle
+
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\Routing;
 
 use Drupal\jsonapi\ParamConverter\ResourceTypeConverter;
@@ -18,14 +22,14 @@ class Routes extends JsonApiRoutes {
   /**
    * {@inheritdoc}
    */
-  public function routes() {
+  public function routes(): RouteCollection {
     $routes = new RouteCollection();
 
     foreach ($this->resourceTypeRepository->all() as $resource_type) {
       $entity_type_id = $resource_type->getEntityTypeId();
       if ($entity_type_id === 'node') {
         $path = $resource_type->getPath();
-        $preview_route = new Route("/$path/{node_preview}/preview");
+        $preview_route = new Route(sprintf('/%s/{node_preview}/preview', $path));
         $preview_route->addDefaults([RouteObjectInterface::CONTROLLER_NAME => 'jsonapi_node_preview.entity_resource:getIndividualNodePreview']);
         $preview_route->setMethods(['GET']);
         $preview_route->setRequirement('_node_preview_access', '{node_preview}');

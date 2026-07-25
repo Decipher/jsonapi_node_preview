@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\EventSubscriber;
 
 use Drupal\jsonapi\EventSubscriber\ResourceObjectNormalizationCacher as BaseResourceObjectNormalizationCacher;
@@ -22,11 +24,11 @@ class ResourceObjectNormalizationCacher extends BaseResourceObjectNormalizationC
    * cached, like node previews, are not stored into cache.
    */
   protected static function generateLookupRenderArray(ResourceObject $object) {
-    $lookupRenderArray = parent::generateLookupRenderArray($object);
-    if (isset($lookupRenderArray['#cache']) && is_array($lookupRenderArray['#cache'])) {
-      $lookupRenderArray['#cache']['max-age'] = $object->getCacheMaxAge();
+    $lookup_render_array = parent::generateLookupRenderArray($object);
+    if (isset($lookup_render_array['#cache']) && is_array($lookup_render_array['#cache'])) {
+      $lookup_render_array['#cache']['max-age'] = $object->getCacheMaxAge();
     }
-    return $lookupRenderArray;
+    return $lookup_render_array;
   }
 
 }
