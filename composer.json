@@ -1,0 +1,28 @@
+{
+    "name": "drupal/jsonapi_node_preview",
+    "description": "Provides jsonapi_node_preview functionality.",
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "Your Name",
+            "email": "jsonapi_node_preview@yourusername.com",
+            "homepage": "https://www.drupal.org/u/yourusername",
+            "role": "Maintainer"
+        }
+    ],
+    "homepage": "https://drupal.org/project/jsonapi_node_preview",
+    "support": {
+        "issues": "https://drupal.org/project/issues/jsonapi_node_preview",
+        "source": "https://git.drupalcode.org/project/jsonapi_node_preview"
+    },
+    "require": {
+        "php": ">=8.2"
+    },
+    "require-dev": {
+        "drupal/autologout": "^2"
+    },
+    "suggest": {
+        "drupal/config_ignore": "Ignore certain configuration during import."
+    }
+}

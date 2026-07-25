@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\Controller;
 
 use Drupal\jsonapi\Controller\EntityResource as BaseEntityResource;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
+use Drupal\jsonapi\JsonApiResource\IncludedData;
 use Drupal\jsonapi\JsonApiResource\NullIncludedData;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
@@ -62,10 +65,14 @@ class EntityResource extends BaseEntityResource {
    * being marked as internal, keep in sync with that method whenever it
    * changes.
    *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request object.
+   * @param \Drupal\jsonapi\JsonApiResource\ResourceObject|\Drupal\jsonapi\JsonApiResource\ResourceObjectData $data
+   *   The data from which to resolve includes.
    * @param bool $in_preview
    *   A flag to tell whether data is in preview mode.
    */
-  public function getIncludes(Request $request, $data, bool $in_preview = FALSE) {
+  public function getIncludes(Request $request, $data, bool $in_preview = FALSE): IncludedData {
     assert($data instanceof ResourceObject || $data instanceof ResourceObjectData);
     return $request->query->has('include') && ($include_parameter = $request->query->get('include')) && !empty($include_parameter)
       ? $this->includeResolver->resolve($data, $include_parameter, $in_preview)
