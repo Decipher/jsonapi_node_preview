@@ -60,7 +60,7 @@ class IncludeResolver extends BaseIncludeResolver {
    *
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
-  protected function resolveIncludeTree(array $include_tree, Data $data, Data $includes = NULL, bool $in_preview = FALSE) {
+  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL, bool $in_preview = FALSE) {
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
