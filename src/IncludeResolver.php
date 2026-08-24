@@ -2,6 +2,7 @@
 
 namespace Drupal\jsonapi_node_preview;
 
+use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
 use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
@@ -64,6 +65,7 @@ class IncludeResolver extends BaseIncludeResolver {
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
+      $isReferenceRevision = [];
       foreach ($data as $resource_object) {
         // Some objects in the collection may be LabelOnlyResourceObjects or
         // EntityAccessDeniedHttpException objects.
@@ -107,7 +109,16 @@ class IncludeResolver extends BaseIncludeResolver {
           // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
           // When in preview, use the already loaded entity from fields,
           // instead of loading them from database.
-          $references[$target_type][$field_item->get($field_item::mainPropertyName())->getValue()][] = $in_preview ? $field_item->entity : NULL;
+          if ($in_preview) {
+            $references[$target_type][] = $field_item->entity;
+          }
+          else if ($field_item instanceof EntityReferenceRevisionsItem) {
+            $references[$target_type][] = $field_item->get('target_revision_id')->getValue();
+            $isReferenceRevision[$target_type] = $target_type;
+          }
+          else {
+            $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
+          }
           // CUSTOM MODIFICATION ENDS.
         }
       }
@@ -119,27 +130,31 @@ class IncludeResolver extends BaseIncludeResolver {
         // Create a sorted array of targeted entities. Entities already loaded
         // from $references are added to $targeted_entities, while missing
         // ones only add its key so sorting is kept as original. Missing
-        // entities are also saved into $ids so they are loaded at once in a
+        // entities are also saved into $ids_to_load so they are loaded at once in a
         // second step.
         $targeted_entities = [];
-        $ids = [];
-        foreach ($id_group as $id => $entity) {
-          if ($entity instanceof EntityInterface) {
-            $targeted_entities[$id] = $entity;
+        $ids_to_load = [];
+        foreach ($id_group as $i => $referenced_value) {
+          if ($referenced_value instanceof EntityInterface) {
+            $targeted_entities[$i] = $referenced_value;
           }
           else {
-            $targeted_entities[$id] = NULL;
-            $ids[] = $id;
+            $targeted_entities[$i] = NULL;
+            $ids_to_load[] = $referenced_value;
           }
         }
 
         // Load missing entities, if any, and add them to $targeted_entities
         // where their key is already in place (so sorting is kept as original).
-        if (count($ids) > 0) {
+        if (count($ids_to_load) > 0) {
+          $entity_load_function = 'loadMultiple';
+          if (isset($isReferenceRevision[$target_type])) {
+            $entity_load_function = 'loadMultipleRevisions';
+          }
           $entity_storage = $this->entityTypeManager->getStorage($target_type);
-          $queried_targeted_entities = $entity_storage->loadMultiple(array_unique($ids));
-          foreach ($queried_targeted_entities as $id => $entity) {
-            $targeted_entities[$id] = $entity;
+          $queried_targeted_entities = $entity_storage->{$entity_load_function}(array_unique($ids_to_load));
+          foreach ($queried_targeted_entities as $i => $entity) {
+            $targeted_entities[$i] = $entity;
           }
         }
         // Remove non-loaded entities which value is still NULL.
