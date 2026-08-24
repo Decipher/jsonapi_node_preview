@@ -2,12 +2,13 @@
 
 namespace Drupal\jsonapi_node_preview;
 
-use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
 use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
+use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
 use Drupal\jsonapi\JsonApiResource\Data;
 use Drupal\jsonapi\JsonApiResource\IncludedData;
@@ -65,7 +66,6 @@ class IncludeResolver extends BaseIncludeResolver {
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
-      $isReferenceRevision = [];
       foreach ($data as $resource_object) {
         // Some objects in the collection may be LabelOnlyResourceObjects or
         // EntityAccessDeniedHttpException objects.
@@ -107,18 +107,19 @@ class IncludeResolver extends BaseIncludeResolver {
           assert($field_item instanceof EntityReferenceItem);
           // CUSTOM MODIFICATION STARTS.
           // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
-          // When in preview, use the already loaded entity from fields,
-          // instead of loading them from database.
-          if ($in_preview) {
-            $references[$target_type][] = $field_item->entity;
-          }
-          else if ($field_item instanceof EntityReferenceRevisionsItem) {
-            $references[$target_type][] = $field_item->get('target_revision_id')->getValue();
-            $isReferenceRevision[$target_type] = $target_type;
-          }
-          else {
-            $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
-          }
+          // Record one entry for each field item. Keep the entity the field
+          // item holds, which in a preview has the changes that are not saved.
+          // Keep the id to load when there is no such entity. For a revisioned
+          // reference, keep the revision id, so a non-default revision resolves
+          // to the right included data. Otherwise keep the plain target id.
+          $is_revision = $field_item instanceof EntityReferenceRevisionsItem;
+          $references[$target_type][] = [
+            'entity' => $in_preview ? $field_item->entity : NULL,
+            'id' => $is_revision
+              ? $field_item->get('target_revision_id')->getValue()
+              : $field_item->get($field_item::mainPropertyName())->getValue(),
+            'is_revision' => $is_revision,
+          ];
           // CUSTOM MODIFICATION ENDS.
         }
       }
@@ -126,42 +127,66 @@ class IncludeResolver extends BaseIncludeResolver {
       // foreach ($references as $target_type => $ids) {
       //   $entity_storage = $this->entityTypeManager->getStorage($target_type);
       //   $targeted_entities = $entity_storage->loadMultiple(array_unique($ids));
-      foreach ($references as $target_type => $id_group) {
-        // Create a sorted array of targeted entities. Entities already loaded
-        // from $references are added to $targeted_entities, while missing
-        // ones only add its key so sorting is kept as original. Missing
-        // entities are also saved into $ids_to_load so they are loaded at once in a
-        // second step.
+      foreach ($references as $target_type => $items) {
+        // Build the targeted entities in field order. Use the entity the field
+        // item holds when there is one. Collect the ids of the others so they
+        // load in as few queries as possible. Keep plain ids and revision ids
+        // apart, because they load with different methods.
         $targeted_entities = [];
-        $ids_to_load = [];
-        foreach ($id_group as $i => $referenced_value) {
-          if ($referenced_value instanceof EntityInterface) {
-            $targeted_entities[$i] = $referenced_value;
+        $plain_ids = [];
+        $revision_ids = [];
+        foreach ($items as $delta => $item) {
+          if ($item['entity'] instanceof EntityInterface) {
+            $targeted_entities[$delta] = $item['entity'];
+            continue;
+          }
+          $targeted_entities[$delta] = NULL;
+          // An entity that is not saved yet has no id. It must never go to a
+          // query.
+          if ($item['id'] === NULL || $item['id'] === '') {
+            continue;
+          }
+          if ($item['is_revision']) {
+            $revision_ids[$delta] = $item['id'];
           }
           else {
-            $targeted_entities[$i] = NULL;
-            $ids_to_load[] = $referenced_value;
+            $plain_ids[$delta] = $item['id'];
           }
         }
 
-        // Load missing entities, if any, and add them to $targeted_entities
-        // where their key is already in place (so sorting is kept as original).
-        if (count($ids_to_load) > 0) {
-          $entity_load_function = 'loadMultiple';
-          if (isset($isReferenceRevision[$target_type])) {
-            $entity_load_function = 'loadMultipleRevisions';
-          }
+        if ($plain_ids || $revision_ids) {
           $entity_storage = $this->entityTypeManager->getStorage($target_type);
-          $queried_targeted_entities = $entity_storage->{$entity_load_function}(array_unique($ids_to_load));
-          foreach ($queried_targeted_entities as $i => $entity) {
-            $targeted_entities[$i] = $entity;
+          // Load a plain reference by its target id.
+          if ($plain_ids) {
+            $loaded = $entity_storage->loadMultiple(array_unique($plain_ids));
+            foreach ($plain_ids as $delta => $id) {
+              if (isset($loaded[$id])) {
+                $targeted_entities[$delta] = $loaded[$id];
+              }
+            }
+          }
+          // Load a revisioned reference by its revision id, so a non-default
+          // revision resolves to the revision the parent points to, not the
+          // default one. This is the fix for the wrong revision in includes.
+          // The storage of a revisionable entity type implements the revision
+          // interface. Guard for the rare storage that does not.
+          if ($revision_ids && $entity_storage instanceof RevisionableStorageInterface) {
+            $loaded = $entity_storage->loadMultipleRevisions(array_unique($revision_ids));
+            foreach ($revision_ids as $delta => $id) {
+              if (isset($loaded[$id])) {
+                $targeted_entities[$delta] = $loaded[$id];
+              }
+            }
           }
         }
-        // Remove non-loaded entities which value is still NULL.
+        // Remove the slots that did not resolve to an entity.
         $targeted_entities = array_filter($targeted_entities);
 
-        foreach ($targeted_entities as $entity) {
-          if ($entity instanceof EntityInterface) {
+        // A preview must never be cached. Do this for a preview only. This
+        // class replaces the include resolver for the whole site, so every
+        // other request keeps the cacheability that core gives it.
+        if ($in_preview) {
+          foreach ($targeted_entities as $entity) {
             $entity->mergeCacheMaxAge(0);
           }
         }
