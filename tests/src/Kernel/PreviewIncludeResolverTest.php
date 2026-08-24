@@ -1,0 +1,424 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\jsonapi_node_preview\Kernel;
+
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\jsonapi\JsonApiResource\ResourceObject;
+use Drupal\node\Entity\Node;
+use Drupal\node\Entity\NodeType;
+use Drupal\paragraphs\Entity\Paragraph;
+use Drupal\paragraphs\Entity\ParagraphsType;
+
+/**
+ * Tests that preview includes use the entities held in memory.
+ *
+ * A node preview holds unsaved entities. The include resolver must read those
+ * entities from the field items. It must not load them from storage, because
+ * storage holds the old values.
+ *
+ * @group jsonapi_node_preview
+ *
+ * @see \Drupal\jsonapi_node_preview\IncludeResolver
+ */
+class PreviewIncludeResolverTest extends KernelTestBase {
+
+  use UserCreationTrait;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = [
+    'system',
+    'user',
+    'field',
+    'filter',
+    'text',
+    'node',
+    'serialization',
+    'jsonapi',
+    'file',
+    'entity_reference_revisions',
+    'paragraphs',
+    'jsonapi_node_preview',
+  ];
+
+  /**
+   * The include resolver under test.
+   *
+   * @var \Drupal\jsonapi_node_preview\IncludeResolver
+   */
+  protected $includeResolver;
+
+  /**
+   * The JSON:API resource type repository.
+   *
+   * @var \Drupal\jsonapi\ResourceType\ResourceTypeRepositoryInterface
+   */
+  protected $resourceTypeRepository;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+
+    $this->installEntitySchema('user');
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('paragraph');
+    $this->installSchema('node', ['node_access']);
+    $this->installConfig(['system', 'field', 'filter', 'node']);
+
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+    ParagraphsType::create(['id' => 'text', 'label' => 'Text'])->save();
+
+    $this->createStringField('paragraph', 'text', 'field_text');
+    $this->createParagraphField('field_body');
+    $this->createParagraphField('field_nested', 'paragraph', 'text');
+
+    // The resolver runs an access check on every included entity. Use an
+    // administrator so the test measures the resolver, not access.
+    $this->setUpCurrentUser([], [], TRUE);
+
+    $this->includeResolver = $this->container->get('jsonapi.include_resolver');
+    $this->resourceTypeRepository = $this->container->get('jsonapi.resource_type.repository');
+  }
+
+  /**
+   * Tests that an edited paragraph is included with its unsaved text.
+   */
+  public function testEditedParagraphUsesInMemoryEntity(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+
+    // Edit the paragraph without saving it, the way a preview does.
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+
+    $this->assertSame(['Edited'], $this->resolveTexts($node, 'field_body'));
+  }
+
+  /**
+   * Tests that a paragraph which was never saved is included.
+   *
+   * A new paragraph has no target ID. It must not be dropped, and its empty
+   * ID must never reach an entity storage query.
+   */
+  public function testNewParagraphIsIncluded(): void {
+    $node = Node::create(['type' => 'article', 'title' => 'Test']);
+    $node->save();
+
+    $node->get('field_body')->appendItem(
+      Paragraph::create(['type' => 'text', 'field_text' => 'Brand new'])
+    );
+
+    $this->assertSame(['Brand new'], $this->resolveTexts($node, 'field_body'));
+  }
+
+  /**
+   * Tests that two unsaved paragraphs are both included.
+   *
+   * Both have an empty target ID, so an implementation keyed on the target ID
+   * keeps only one of them.
+   */
+  public function testTwoNewParagraphsAreBothIncluded(): void {
+    $node = Node::create(['type' => 'article', 'title' => 'Test']);
+    $node->save();
+
+    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'First']));
+    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Second']));
+
+    $texts = $this->resolveTexts($node, 'field_body');
+    sort($texts);
+    $this->assertSame(['First', 'Second'], $texts);
+  }
+
+  /**
+   * Tests that a saved paragraph and a new one are both included.
+   *
+   * This is the common editing case, and it mixes the in-memory path with the
+   * storage fallback in a single field.
+   */
+  public function testMixedSavedAndNewParagraphs(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+    $node->get('field_body')->appendItem(
+      Paragraph::create(['type' => 'text', 'field_text' => 'Brand new'])
+    );
+
+    $texts = $this->resolveTexts($node, 'field_body');
+    sort($texts);
+    $this->assertSame(['Brand new', 'Edited'], $texts);
+  }
+
+  /**
+   * Tests that a paragraph nested in a paragraph uses the in-memory entity.
+   */
+  public function testNestedParagraphUsesInMemoryEntity(): void {
+    $child = Paragraph::create(['type' => 'text', 'field_text' => 'Child original']);
+    $child->save();
+
+    $parent = Paragraph::create([
+      'type' => 'text',
+      'field_text' => 'Parent',
+      'field_nested' => [$child],
+    ]);
+    $parent->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$parent],
+    ]);
+    $node->save();
+
+    $parent_in_memory = $this->referenced($node->get('field_body'), 0);
+    $this->referenced($parent_in_memory->get('field_nested'), 0)->set('field_text', 'Child edited');
+
+    $texts = $this->resolveTexts($node, 'field_body.field_nested');
+    sort($texts);
+    $this->assertSame(['Child edited', 'Parent'], $texts);
+  }
+
+  /**
+   * Tests that a request which is not a preview reads from storage.
+   *
+   * This module replaces the jsonapi.include_resolver service for the whole
+   * site, so ordinary requests must keep core behaviour.
+   */
+  public function testNonPreviewReadsFromStorage(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+
+    // Edit in memory, then resolve without the preview flag. The saved value
+    // must win.
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+
+    $this->assertSame(['Original'], $this->resolveTexts($node, 'field_body', FALSE));
+  }
+
+  /**
+   * Tests that an ordinary request is not forced to be uncacheable.
+   *
+   * The resolver sets a zero max-age so previews are never cached. That must
+   * apply to previews only, because this service is replaced site wide.
+   */
+  public function testOrdinaryIncludesRemainCacheable(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+
+    $includes = $this->resolve($node, 'field_body', FALSE);
+
+    foreach ($includes as $included) {
+      if (!$included instanceof ResourceObject) {
+        continue;
+      }
+      $this->assertNotSame(0, $included->getCacheMaxAge(), sprintf(
+        'Included %s is uncacheable on an ordinary request.',
+        $included->getResourceType()->getTypeName()
+      ));
+    }
+  }
+
+  /**
+   * Tests that a preview response is never cached.
+   */
+  public function testPreviewIncludesAreUncacheable(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+
+    $includes = $this->resolve($node, 'field_body');
+    $this->assertGreaterThan(0, iterator_count($includes->getIterator()));
+
+    foreach ($includes as $included) {
+      if (!$included instanceof ResourceObject) {
+        continue;
+      }
+      $this->assertSame(0, $included->getCacheMaxAge());
+    }
+  }
+
+  /**
+   * Tests that a non-default revision loads the right included revision.
+   *
+   * This is the wrong-revision-in-includes case. A node revision points at a
+   * specific paragraph revision. The resolver must load that revision, not the
+   * default one. This is not a preview: it exercises the site-wide resolver on
+   * an ordinary revision request.
+   */
+  public function testNonDefaultRevisionLoadsCorrectParagraphRevision(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Revision one']);
+    $paragraph->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_body' => [$paragraph],
+    ]);
+    $node->save();
+    $first_vid = $node->getRevisionId();
+
+    // Save a second revision with the paragraph text changed.
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Revision two');
+    $node->setNewRevision(TRUE);
+    $node->save();
+
+    // Load the first revision and resolve its includes without preview. The
+    // included paragraph must be the first revision, not the current one.
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $old = $storage->loadRevision($first_vid);
+    assert($old instanceof Node);
+    $this->assertSame(['Revision one'], $this->resolveTexts($old, 'field_body', FALSE));
+
+    // The current revision still resolves to the current paragraph.
+    $this->assertSame(['Revision two'], $this->resolveTexts($node, 'field_body', FALSE));
+  }
+
+  /**
+   * Resolves includes for a node.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node to resolve includes for.
+   * @param string $include
+   *   The JSON:API include parameter.
+   * @param bool $in_preview
+   *   TRUE to resolve as a preview.
+   *
+   * @return \Drupal\jsonapi\JsonApiResource\IncludedData
+   *   The resolved includes.
+   */
+  protected function resolve(Node $node, string $include, bool $in_preview = TRUE) {
+    $resource_type = $this->resourceTypeRepository->get('node', $node->bundle());
+    $resource_object = ResourceObject::createFromEntity($resource_type, $node);
+    return $this->includeResolver->resolve($resource_object, $include, $in_preview);
+  }
+
+  /**
+   * Returns the text of every included paragraph.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node to resolve includes for.
+   * @param string $include
+   *   The JSON:API include parameter.
+   * @param bool $in_preview
+   *   TRUE to resolve as a preview.
+   *
+   * @return string[]
+   *   The field_text value of each included paragraph.
+   */
+  protected function resolveTexts(Node $node, string $include, bool $in_preview = TRUE): array {
+    $texts = [];
+    foreach ($this->resolve($node, $include, $in_preview) as $included) {
+      if ($included instanceof ResourceObject && $included->getResourceType()->getEntityTypeId() === 'paragraph') {
+        $texts[] = (string) $included->getField('field_text')->value;
+      }
+    }
+    return $texts;
+  }
+
+  /**
+   * Returns the entity that a reference field item holds.
+   *
+   * This reads the computed 'entity' property. In a preview the property holds
+   * the entity with the changes that are not saved.
+   *
+   * @param \Drupal\Core\Field\FieldItemListInterface<\Drupal\Core\Field\FieldItemInterface> $list
+   *   The reference field item list.
+   * @param int $delta
+   *   The item delta.
+   *
+   * @return \Drupal\Core\Entity\ContentEntityInterface
+   *   The referenced entity.
+   */
+  protected function referenced(FieldItemListInterface $list, int $delta): ContentEntityInterface {
+    $item = $list->get($delta);
+    assert($item instanceof EntityReferenceItem);
+    $entity = $item->get('entity')->getValue();
+    assert($entity instanceof ContentEntityInterface);
+    return $entity;
+  }
+
+  /**
+   * Adds a string field to an entity bundle.
+   */
+  protected function createStringField(string $entity_type, string $bundle, string $field_name): void {
+    FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'type' => 'string',
+    ])->save();
+    FieldConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'bundle' => $bundle,
+      'label' => $field_name,
+    ])->save();
+  }
+
+  /**
+   * Adds an unlimited paragraph reference field to an entity bundle.
+   */
+  protected function createParagraphField(string $field_name, string $entity_type = 'node', string $bundle = 'article'): void {
+    FieldStorageConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'type' => 'entity_reference_revisions',
+      'settings' => ['target_type' => 'paragraph'],
+      'cardinality' => FieldStorageConfig::CARDINALITY_UNLIMITED,
+    ])->save();
+    FieldConfig::create([
+      'field_name' => $field_name,
+      'entity_type' => $entity_type,
+      'bundle' => $bundle,
+      'label' => $field_name,
+      'settings' => [
+        'handler' => 'default:paragraph',
+        'handler_settings' => ['target_bundles' => ['text' => 'text']],
+      ],
+    ])->save();
+  }
+
+}
