@@ -16,6 +16,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests that preview includes use the entities held in memory.
@@ -318,6 +319,73 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
+   * Tests that a preview request is detected from the route.
+   *
+   * Modules like jsonapi_resources decorate the include resolver and call it
+   * without the preview parameter. The resolver must then derive the flag
+   * from the current route, or previews silently serve saved data.
+   */
+  public function testPreviewDetectedFromRoute(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $node->save();
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+
+    $this->pushRequestWithRoute('jsonapi.node--article.individual.preview');
+    // No third argument: this is how a decorator calls the resolver.
+    $this->assertSame(['Edited'], $this->resolveTexts($node, 'field_body', NULL));
+
+    // The protected method is what a decorator delegates to directly.
+    $resource_type = $this->resourceTypeRepository->get('node', $node->bundle());
+    $resource_object = \Drupal\jsonapi\JsonApiResource\ResourceObject::createFromEntity($resource_type, $node);
+    $data = new \Drupal\jsonapi\JsonApiResource\ResourceObjectData([$resource_object], 1);
+    $tree = ['field_body' => []];
+    $method = new \ReflectionMethod($this->includeResolver, 'resolveIncludeTree');
+    $includes = $method->invoke($this->includeResolver, $tree, $data);
+    $texts = [];
+    foreach ($includes as $included) {
+      if ($included instanceof \Drupal\jsonapi\JsonApiResource\ResourceObject) {
+        $texts[] = (string) $included->getField('field_text')->value;
+      }
+    }
+    $this->assertSame(['Edited'], $texts);
+
+    $this->popRequest();
+  }
+
+  /**
+   * Tests that an ordinary route never turns preview detection on.
+   */
+  public function testOrdinaryRouteIsNotAPreview(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $node->save();
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+
+    $this->pushRequestWithRoute('jsonapi.node--article.individual');
+    $this->assertSame(['Original'], $this->resolveTexts($node, 'field_body', NULL));
+    $this->popRequest();
+  }
+
+  /**
+   * Pushes a request carrying a route name onto the request stack.
+   */
+  protected function pushRequestWithRoute(string $route): void {
+    $request = Request::create('/');
+    $request->attributes->set('_route', $route);
+    $this->container->get('request_stack')->push($request);
+  }
+
+  /**
+   * Pops the pushed request.
+   */
+  protected function popRequest(): void {
+    $this->container->get('request_stack')->pop();
+  }
+
+  /**
    * Resolves includes for a node.
    *
    * @param \Drupal\node\Entity\Node $node
@@ -330,9 +398,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * @return \Drupal\jsonapi\JsonApiResource\IncludedData
    *   The resolved includes.
    */
-  protected function resolve(Node $node, string $include, bool $in_preview = TRUE) {
+  protected function resolve(Node $node, string $include, ?bool $in_preview = TRUE) {
     $resource_type = $this->resourceTypeRepository->get('node', $node->bundle());
     $resource_object = ResourceObject::createFromEntity($resource_type, $node);
+    if ($in_preview === NULL) {
+      // Call without the parameter, the way a decorator does.
+      return $this->includeResolver->resolve($resource_object, $include);
+    }
     return $this->includeResolver->resolve($resource_object, $include, $in_preview);
   }
 
@@ -349,7 +421,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * @return string[]
    *   The field_text value of each included paragraph.
    */
-  protected function resolveTexts(Node $node, string $include, bool $in_preview = TRUE): array {
+  protected function resolveTexts(Node $node, string $include, ?bool $in_preview = TRUE): array {
     $texts = [];
     foreach ($this->resolve($node, $include, $in_preview) as $included) {
       if ($included instanceof ResourceObject && $included->getResourceType()->getEntityTypeId() === 'paragraph') {
