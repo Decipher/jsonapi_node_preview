@@ -5,10 +5,12 @@ namespace Drupal\jsonapi_node_preview;
 use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
+use Drupal\jsonapi\Access\EntityAccessChecker;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
 use Drupal\jsonapi\JsonApiResource\Data;
 use Drupal\jsonapi\JsonApiResource\IncludedData;
@@ -16,6 +18,7 @@ use Drupal\jsonapi\JsonApiResource\LabelOnlyResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceIdentifierInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Resolves included resources for an entity or collection of entities.
@@ -26,6 +29,44 @@ use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
  * @see \Drupal\jsonapi\IncludeResolver
  */
 class IncludeResolver extends BaseIncludeResolver {
+
+  /**
+   * The request stack, when available.
+   *
+   * Optional so that a container which still holds the old two argument
+   * definition keeps working. Without it, preview detection relies on the
+   * explicit parameter alone.
+   *
+   * @var \Symfony\Component\HttpFoundation\RequestStack|null
+   */
+  protected $requestStack;
+
+  /**
+   * Constructs a new IncludeResolver.
+   *
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
+   *   The entity type manager.
+   * @param \Drupal\jsonapi\Access\EntityAccessChecker $entity_access_checker
+   *   The entity access checker.
+   * @param \Symfony\Component\HttpFoundation\RequestStack|null $request_stack
+   *   The request stack.
+   */
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, ?RequestStack $request_stack = NULL) {
+    parent::__construct($entity_type_manager, $entity_access_checker);
+    $this->requestStack = $request_stack;
+  }
+
+  /**
+   * Tells whether the current request is a node preview request.
+   *
+   * Decorators of this service (jsonapi_resources, for example) call into
+   * this resolver without the preview parameter, so the parameter alone is
+   * not a reliable signal. The route is.
+   */
+  protected function isPreviewRequest(): bool {
+    $route = $this->requestStack?->getCurrentRequest()?->attributes->get('_route');
+    return is_string($route) && str_ends_with($route, '.individual.preview');
+  }
 
   /**
    * {@inheritdoc}
@@ -40,6 +81,7 @@ class IncludeResolver extends BaseIncludeResolver {
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
   public function resolve($data, $include_parameter, bool $in_preview = FALSE) {
+    $in_preview = $in_preview || $this->isPreviewRequest();
     assert($data instanceof ResourceObject || $data instanceof ResourceObjectData);
     $data = $data instanceof ResourceObjectData ? $data : new ResourceObjectData([$data], 1);
     $include_tree = static::toIncludeTree($data, $include_parameter);
@@ -63,6 +105,9 @@ class IncludeResolver extends BaseIncludeResolver {
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
   protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL, bool $in_preview = FALSE) {
+    // Decorators call this method directly and cannot pass the preview
+    // parameter, so derive it from the request as well.
+    $in_preview = $in_preview || $this->isPreviewRequest();
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
