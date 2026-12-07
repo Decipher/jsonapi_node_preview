@@ -8,8 +8,8 @@ use Drupal\jsonapi\JsonApiResource\ResourceObject;
 /**
  * Caches entity normalizations after the response has been sent.
  *
- * Extends the base service from JSON:API to be able to generate a lookup render
- * array that supports max-age.
+ * Extends the base service from JSON:API so that node previews never read
+ * the cached normalization of the saved node.
  *
  * @see \Drupal\jsonapi\EventSubscriber\ResourceObjectNormalizationCacher
  */
@@ -18,15 +18,16 @@ class ResourceObjectNormalizationCacher extends BaseResourceObjectNormalizationC
   /**
    * {@inheritdoc}
    *
-   * Adds max-age to the render array so normalizations that should not be
-   * cached, like node previews, are not stored into cache.
+   * A node preview has the same cache keys as the saved node. Drupal 10 reads
+   * the cache for an object with a max-age of 0, so a preview would get the
+   * saved node's normalization. Drupal 11 skips the cache for those objects
+   * itself.
    */
-  protected static function generateLookupRenderArray(ResourceObject $object) {
-    $lookupRenderArray = parent::generateLookupRenderArray($object);
-    if (isset($lookupRenderArray['#cache']) && is_array($lookupRenderArray['#cache'])) {
-      $lookupRenderArray['#cache']['max-age'] = $object->getCacheMaxAge();
+  public function get(ResourceObject $object) {
+    if ($object->getCacheMaxAge() === 0) {
+      return FALSE;
     }
-    return $lookupRenderArray;
+    return parent::get($object);
   }
 
 }

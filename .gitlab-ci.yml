@@ -11,5 +11,6 @@ include:
       - '/includes/include.drupalci.workflows.yml'
 
 variables:
-  # Test against Drupal 12 as well as the current major.
+  # Test against Drupal 10 and Drupal 12 as well as the current major.
+  OPT_IN_TEST_PREVIOUS_MAJOR: 1
   OPT_IN_TEST_NEXT_MAJOR: 1
