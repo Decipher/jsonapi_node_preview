@@ -8,6 +8,7 @@ use Drupal\jsonapi\JsonApiResource\NullIncludedData;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi\ResourceResponse;
+use Drupal\jsonapi_node_preview\IncludeResolver;
 use Drupal\node\NodeInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -17,13 +18,6 @@ use Symfony\Component\HttpFoundation\Request;
  * @see \Drupal\jsonapi\Controller\EntityResource
  */
 class EntityResource extends BaseEntityResource {
-
-  /**
-   * The include resolver.
-   *
-   * @var \Drupal\jsonapi_node_preview\IncludeResolver
-   */
-  protected $includeResolver;
 
   /**
    * Gets the preview of a node.
@@ -67,6 +61,9 @@ class EntityResource extends BaseEntityResource {
    */
   public function getIncludes(Request $request, $data, bool $in_preview = FALSE) {
     assert($data instanceof ResourceObject || $data instanceof ResourceObjectData);
+    // The parent class declares the include resolver. Drupal 12 types that
+    // property, so this class must not declare it again.
+    assert($this->includeResolver instanceof IncludeResolver);
     return $request->query->has('include') && ($include_parameter = $request->query->get('include')) && !empty($include_parameter)
       ? $this->includeResolver->resolve($data, $include_parameter, $in_preview)
       : new NullIncludedData();
