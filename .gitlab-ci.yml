@@ -1,0 +1,15 @@
+################
+# Drupal.org GitLab CI, from the standard template:
+# https://git.drupalcode.org/project/gitlab_templates/-/blob/main/gitlab-ci/template.gitlab-ci.yml
+################
+include:
+  - project: $_GITLAB_TEMPLATES_REPO
+    ref: $_GITLAB_TEMPLATES_REF
+    file:
+      - '/includes/include.drupalci.main.yml'
+      - '/includes/include.drupalci.variables.yml'
+      - '/includes/include.drupalci.workflows.yml'
+
+variables:
+  # Test against Drupal 12 as well as the current major.
+  OPT_IN_TEST_NEXT_MAJOR: 1
