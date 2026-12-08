@@ -1,0 +1,119 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phpunit:
+    name: PHPUnit (Drupal ${{ matrix.drupal }}, PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - drupal: '11'
+            core: '^11'
+            php: '8.3'
+            coverage: true
+          - drupal: '12'
+            core: '^12@rc'
+            php: '8.5'
+
+    env:
+      SIMPLETEST_BASE_URL: http://127.0.0.1:8080
+      SIMPLETEST_DB: sqlite://localhost/${{ github.workspace }}/drupal/web/sites/simpletest/db.sqlite
+      BROWSERTEST_OUTPUT_DIRECTORY: ${{ github.workspace }}/drupal/web/sites/simpletest/browser_output
+
+    steps:
+      - name: Check out the module
+        uses: actions/checkout@v4
+        with:
+          path: module
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: gd, pdo_sqlite, sqlite3
+          coverage: ${{ matrix.coverage && 'pcov' || 'none' }}
+          tools: composer:v2
+
+      - name: Build a Drupal ${{ matrix.drupal }} project
+        run: |
+          mkdir drupal
+          cd drupal
+          composer init --no-interaction --name=ci/drupal --type=project --stability=dev
+          composer config prefer-stable true
+          composer config repositories.drupal composer https://packages.drupal.org/8
+          composer config --json allow-plugins true
+          # Drupal 12 leaves core/tests out of its dist archive, so install
+          # core from source to get the test bootstrap.
+          composer config preferred-install.drupal/core source
+          composer config --json extra.drupal-scaffold.locations '{"web-root": "web/"}'
+          composer config --json extra.installer-paths '{"web/core": ["type:drupal-core"], "web/modules/contrib/{$name}": ["type:drupal-module"]}'
+          composer require --no-interaction --no-progress \
+            composer/installers \
+            "drupal/core-composer-scaffold:${{ matrix.core }}" \
+            "drupal/core-recommended:${{ matrix.core }}"
+          composer require --dev --no-interaction --no-progress -W \
+            "drupal/core-dev:${{ matrix.core }}"
+          composer show drupal/core | grep -E '^versions'
+
+      - name: Add the module
+        run: |
+          mkdir -p drupal/web/modules/custom
+          cp -R module drupal/web/modules/custom/jsonapi_node_preview
+          mkdir -p "$BROWSERTEST_OUTPUT_DIRECTORY"
+
+      - name: Start the web server
+        working-directory: drupal/web
+        run: |
+          php -S 127.0.0.1:8080 .ht.router.php > "$RUNNER_TEMP/php-server.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fs -o /dev/null http://127.0.0.1:8080/core/install.php && exit 0
+            sleep 1
+          done
+          echo "The web server did not start."
+          cat "$RUNNER_TEMP/php-server.log"
+          exit 1
+
+      - name: Run PHPUnit
+        if: ${{ !matrix.coverage }}
+        working-directory: drupal/web
+        run: ../vendor/bin/phpunit -c core/phpunit.xml.dist modules/custom/jsonapi_node_preview/tests
+
+      # Measure only the module's src/ directory. Core's own config measures
+      # all of core, which is slow and hides the module's numbers.
+      - name: Run PHPUnit with coverage
+        if: ${{ matrix.coverage }}
+        working-directory: drupal/web
+        run: |
+          perl -0pe 's{(<source\b[^>]*>).*?(</source>)}{$1<include><directory>../modules/custom/jsonapi_node_preview/src</directory></include>$2}s' \
+            core/phpunit.xml.dist > core/phpunit.coverage.xml
+          grep -A3 '<source' core/phpunit.coverage.xml
+          php -d pcov.directory="$PWD/modules/custom/jsonapi_node_preview" ../vendor/bin/phpunit \
+            -c core/phpunit.coverage.xml \
+            --coverage-clover "$GITHUB_WORKSPACE/coverage/clover.xml" \
+            modules/custom/jsonapi_node_preview/tests
+
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.coverage }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        with:
+          working-directory: module
+          files: ${{ github.workspace }}/coverage/clover.xml
+          disable_search: true
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Show the web server log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/php-server.log" || true
