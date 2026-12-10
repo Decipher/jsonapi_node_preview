@@ -1,0 +1,281 @@
+name: Test
+
+on:
+  push:
+    tags:
+      - '**'
+    branches:
+      - 1.0.x
+  pull_request:
+    branches:
+      - 1.0.x
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: lint-d11
+            drupal-version: 11
+            php-version: 8.5
+
+          - name: lint-d12
+            drupal-version: 12
+            php-version: 8.5
+
+    name: Lint Drupal ${{ matrix.drupal-version }}, PHP ${{ matrix.php-version }}
+
+    env:
+      DRUPAL_VERSION: ${{ matrix.drupal-version }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ${{ github.event_name == 'push' && 'npm' || '' }}
+
+      - name: Install Node.js dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Lint code with CSpell
+        run: npm run lint-spell
+        continue-on-error: ${{ vars.CI_CSPELL_IGNORE_FAILURE == '1' }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: gd, sqlite, pdo_sqlite
+
+      - name: Prepare Composer cache
+        id: composer-cache
+        run: |
+          {
+            echo "dir=$(composer config cache-files-dir)"
+            echo "month=$(date -u +%Y-%m)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Builds resolve without a lock file, so the key changes monthly to also
+      # cache newer releases.
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ matrix.name }}-${{ steps.composer-cache.outputs.month }}-${{ hashFiles('composer.json', 'composer.dev.json') }}
+          restore-keys: ${{ runner.os }}-composer-${{ matrix.name }}-
+
+      - name: Install the tooling
+        run: ./scripts/eddy-tooling
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble the codebase
+        run: vendor/bin/eddy-assemble
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint code with PHPCS
+        working-directory: build
+        run: vendor/bin/phpcs
+        continue-on-error: ${{ vars.CI_PHPCS_IGNORE_FAILURE == '1' }}
+
+      - name: Lint code with PHPStan
+        working-directory: build
+        run: vendor/bin/phpstan
+        continue-on-error: ${{ vars.CI_PHPSTAN_IGNORE_FAILURE == '1' }}
+
+      - name: Lint code with Rector
+        working-directory: build
+        run: vendor/bin/rector --clear-cache --dry-run
+        continue-on-error: ${{ vars.CI_RECTOR_IGNORE_FAILURE == '1' }}
+
+  test:
+    runs-on: ubuntu-26.04
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: test-php-min-d11-stable
+            drupal-major: 11
+            drupal-version: 11
+            php-version: 8.3
+            php-bound: min
+
+          - name: test-php-max-d11-stable
+            drupal-major: 11
+            drupal-version: 11
+            php-version: 8.5
+            php-bound: max
+
+          - name: test-php-min-d11-legacy
+            drupal-major: 11
+            drupal-version: 11.1.0
+            php-version: 8.3
+            php-bound: min
+            stability: legacy
+
+          - name: test-php-max-d11-canary
+            drupal-major: 11
+            drupal-version: 11@beta
+            php-version: 8.5
+            php-bound: max
+            stability: canary
+
+          - name: test-php-min-d12-stable
+            drupal-major: 12
+            drupal-version: 12
+            php-version: 8.5
+            php-bound: min
+
+          - name: test-php-max-d12-stable
+            drupal-major: 12
+            drupal-version: 12
+            php-version: 8.5
+            php-bound: max
+
+          - name: test-php-min-d12-legacy
+            drupal-major: 12
+            drupal-version: 12.0.0
+            php-version: 8.5
+            php-bound: min
+            stability: legacy
+
+          - name: test-php-max-d12-canary
+            drupal-major: 12
+            drupal-version: 12@beta
+            php-version: 8.5
+            php-bound: max
+            stability: canary
+
+    name: Test Drupal ${{ matrix.drupal-major }} ${{ matrix.stability || 'stable' }}, PHP ${{ matrix.php-version }} ${{ matrix.php-bound }}
+
+    env:
+      DRUPAL_VERSION: ${{ matrix.drupal-version }}
+
+      # Which tools run on this runner. Each matrix leg is a runner of its own
+      # covering one Drupal and PHP pair, so every tool runs on all of them.
+      CI_RUNNER_INDEX: ${{ strategy.job-index }}
+      CI_RUNNER_TOTAL: ${{ strategy.job-total }}
+      CI_IS_PHPUNIT_RUNNER: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Upgrade sqlite3
+        run: |
+          wget https://www.sqlite.org/2024/sqlite-autoconf-3450300.tar.gz -O /tmp/sqlite.tar.gz
+          tar -xzf /tmp/sqlite.tar.gz -C /tmp
+          cd /tmp/sqlite-autoconf-3450300
+          ./configure CFLAGS="-DSQLITE_ENABLE_COLUMN_METADATA=1" --prefix=/usr/local
+          make && sudo make install
+          sudo ldconfig
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: gd, sqlite, pdo_sqlite
+          coverage: pcov
+
+      # Disable Symfony deprecations helper for PHP 8.4+ until every tested
+      # Drupal version fully supports newer PHP versions.
+      # @see https://www.drupal.org/project/drupal/issues/1267246
+      - name: Update SYMFONY_DEPRECATIONS_HELPER for PHP 8.4+
+        run: |
+          if [ "$(php -r 'echo PHP_MAJOR_VERSION . PHP_MINOR_VERSION;')" -ge "84" ]; then
+            echo "SYMFONY_DEPRECATIONS_HELPER=disabled" >> "$GITHUB_ENV"
+          fi
+
+      - name: Prepare Composer cache
+        id: composer-cache
+        run: |
+          {
+            echo "dir=$(composer config cache-files-dir)"
+            echo "month=$(date -u +%Y-%m)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Builds resolve without a lock file, so the key changes monthly to also
+      # cache newer releases.
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ matrix.name }}-${{ steps.composer-cache.outputs.month }}-${{ hashFiles('composer.json', 'composer.dev.json') }}
+          restore-keys: ${{ runner.os }}-composer-${{ matrix.name }}-
+
+      - name: Install the tooling
+        run: ./scripts/eddy-tooling
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble the codebase
+        run: vendor/bin/eddy-assemble
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start built-in PHP server
+        run: vendor/bin/eddy-start
+        env:
+          WEBSERVER_HOST: 0.0.0.0
+
+      - name: Provision site
+        run: vendor/bin/eddy-provision
+
+      - name: Run tests
+        if: ${{ env.CI_IS_PHPUNIT_RUNNER == 'true' }}
+        working-directory: build
+        run: php -d pcov.directory=.. vendor/bin/phpunit
+        continue-on-error: ${{ vars.CI_TEST_IGNORE_FAILURE == '1' }}
+        env:
+          BROWSERTEST_OUTPUT_DIRECTORY: ../.logs/browser_output
+          SIMPLETEST_DB: sqlite://tmp/db.sqlite
+
+      - name: Upload browser output as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ always() && env.CI_IS_PHPUNIT_RUNNER == 'true' }}
+        with:
+          name: Artifacts (${{ matrix.name }})
+          path: .logs/browser_output
+          include-hidden-files: true
+
+      - name: Upload coverage report as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ env.CI_IS_PHPUNIT_RUNNER == 'true' }}
+        with:
+          name: ${{ github.job }}-code-coverage-report-${{ matrix.name }}
+          path: ./.logs/coverage
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Upload coverage report to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        if: ${{ env.CI_IS_PHPUNIT_RUNNER == 'true' && env.CODECOV_TOKEN != '' }}
+        with:
+          directory: ./.logs/coverage
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
