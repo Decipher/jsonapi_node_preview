@@ -362,6 +362,30 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
+   * Tests a preview after the node goes through the preview store.
+   *
+   * A preview is serialized into the private tempstore and read back. The
+   * changed and new paragraphs must survive that round trip.
+   */
+  public function testPreviewSurvivesSerialization(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $node->save();
+
+    // Change the paragraph the way the form does, and add a new one.
+    $edited = $this->referenced($node->get('field_body'), 0);
+    $edited->set('field_text', 'Edited');
+    $edited->setNeedsSave(TRUE);
+    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Brand new']));
+
+    // Round trip through the serializer the tempstore uses.
+    $serializer = $this->container->get('serialization.phpserialize');
+    $node = $serializer->decode($serializer->encode($node));
+    $this->assertSame(['Edited', 'Brand new'], $this->resolveTexts($node, 'field_body'));
+  }
+
+  /**
    * Tests a reference that pins an old revision of a shared entity.
    *
    * Only a composite entity, such as a paragraph, belongs to the revision its
