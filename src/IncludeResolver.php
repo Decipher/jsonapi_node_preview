@@ -17,6 +17,7 @@ use Drupal\jsonapi\JsonApiResource\LabelOnlyResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceIdentifierInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
+use Drupal\jsonapi_node_preview\Routing\Routes;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -60,11 +61,13 @@ class IncludeResolver extends BaseIncludeResolver {
    *
    * Decorators of this service (jsonapi_resources, for example) call into
    * this resolver without the preview parameter, so the parameter alone is
-   * not a reliable signal. The route is.
+   * not a reliable signal. The route is. This module flags its preview
+   * routes with a route default, which becomes a request attribute.
+   *
+   * @see \Drupal\jsonapi_node_preview\Routing\Routes::routes()
    */
   protected function isPreviewRequest(): bool {
-    $route = $this->requestStack?->getCurrentRequest()?->attributes->get('_route');
-    return is_string($route) && str_ends_with($route, '.individual.preview');
+    return (bool) $this->requestStack?->getCurrentRequest()?->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
   }
 
   /**

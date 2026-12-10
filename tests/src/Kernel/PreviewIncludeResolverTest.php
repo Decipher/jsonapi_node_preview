@@ -12,6 +12,7 @@ use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
+use Drupal\jsonapi_node_preview\Routing\Routes;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\paragraphs\Entity\Paragraph;
@@ -332,7 +333,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node->save();
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
 
-    $this->pushRequestWithRoute('jsonapi.node--article.individual.preview');
+    $this->pushRequest(TRUE);
     // No third argument: this is how a decorator calls the resolver.
     $this->assertSame(['Edited'], $this->resolveTexts($node, 'field_body', NULL));
 
@@ -364,17 +365,39 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node->save();
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
 
-    $this->pushRequestWithRoute('jsonapi.node--article.individual');
+    $this->pushRequest(FALSE);
     $this->assertSame(['Original'], $this->resolveTexts($node, 'field_body', NULL));
     $this->popRequest();
   }
 
   /**
-   * Pushes a request carrying a route name onto the request stack.
+   * Tests that every node preview route carries the preview flag.
+   *
+   * The resolver reads the flag from the request. The flag reaches the
+   * request as a default of the matched route.
    */
-  protected function pushRequestWithRoute(string $route): void {
+  public function testPreviewRoutesAreFlagged(): void {
+    $this->container->get('router.builder')->rebuild();
+    $route_provider = $this->container->get('router.route_provider');
+
+    $route = $route_provider->getRouteByName('jsonapi.node--article.individual.preview');
+    $this->assertTrue($route->getDefault(Routes::PREVIEW_ROUTE_FLAG_KEY));
+
+    $route = $route_provider->getRouteByName('jsonapi.node--article.individual');
+    $this->assertNull($route->getDefault(Routes::PREVIEW_ROUTE_FLAG_KEY));
+  }
+
+  /**
+   * Pushes a request onto the request stack.
+   *
+   * @param bool $is_preview
+   *   TRUE to flag the request the way a node preview route does.
+   */
+  protected function pushRequest(bool $is_preview): void {
     $request = Request::create('/');
-    $request->attributes->set('_route', $route);
+    if ($is_preview) {
+      $request->attributes->set(Routes::PREVIEW_ROUTE_FLAG_KEY, TRUE);
+    }
     $this->container->get('request_stack')->push($request);
   }
 

@@ -16,6 +16,16 @@ use Symfony\Component\Routing\RouteCollection;
 class Routes extends JsonApiRoutes {
 
   /**
+   * A key with which to flag a route as a node preview route.
+   *
+   * The route default becomes a request attribute, so code that runs during
+   * the request can tell that it serves a preview.
+   *
+   * @var string
+   */
+  const PREVIEW_ROUTE_FLAG_KEY = '_is_jsonapi_node_preview';
+
+  /**
    * {@inheritdoc}
    */
   public function routes() {
@@ -34,6 +44,7 @@ class Routes extends JsonApiRoutes {
         $preview_route->addOptions(['parameters' => ['node_preview' => ['type' => 'node_preview']]]);
         static::addRouteParameter($preview_route, static::RESOURCE_TYPE_KEY, ['type' => ResourceTypeConverter::PARAM_TYPE_ID]);
         $preview_route->addDefaults([static::RESOURCE_TYPE_KEY => $resource_type->getTypeName()]);
+        $preview_route->addDefaults([static::PREVIEW_ROUTE_FLAG_KEY => TRUE]);
         $routes->add(static::getRouteName($resource_type, 'individual.preview'), $preview_route);
       }
     }
