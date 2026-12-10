@@ -213,7 +213,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * Tests that a request which is not a preview reads from storage.
    *
    * This module replaces the jsonapi.include_resolver service for the whole
-   * site, so ordinary requests must keep core behaviour.
+   * site, so ordinary requests must keep core behavior.
    */
   public function testNonPreviewReadsFromStorage(): void {
     $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
