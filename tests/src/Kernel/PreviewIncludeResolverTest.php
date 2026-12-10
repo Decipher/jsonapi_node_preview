@@ -89,6 +89,18 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $this->createStringField('paragraph', 'text', 'field_text');
     $this->createParagraphField('field_body');
     $this->createParagraphField('field_nested', 'paragraph', 'text');
+    FieldStorageConfig::create([
+      'field_name' => 'field_related',
+      'entity_type' => 'node',
+      'type' => 'entity_reference',
+      'cardinality' => -1,
+      'settings' => ['target_type' => 'node'],
+    ])->save();
+    FieldConfig::create([
+      'field_name' => 'field_related',
+      'entity_type' => 'node',
+      'bundle' => 'article',
+    ])->save();
 
     // The resolver runs an access check on every included entity. Use an
     // administrator so the test measures the resolver, not access.
@@ -352,6 +364,37 @@ class PreviewIncludeResolverTest extends KernelTestBase {
       }
       $this->popRequest();
       $this->assertSame($expected, $texts);
+    }
+  }
+
+  /**
+   * Tests that a target referenced many times is resolved once.
+   *
+   * Core collects unique ids before it checks access and recurses. Repeats
+   * must not reach that work, or a repeated relationship path grows
+   * exponentially with its depth.
+   */
+  public function testRepeatedTargetIsResolvedOnce(): void {
+    $target = Node::create(['type' => 'article', 'title' => 'Target']);
+    $target->save();
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_related' => [$target, $target, $target],
+    ]);
+    $node->save();
+
+    $resource_type = $this->resourceTypeRepository->get('node', $node->bundle());
+    $data = new ResourceObjectData([ResourceObject::createFromEntity($resource_type, $node)], 1);
+    // Call the include tree directly. resolve() removes duplicates at the
+    // end, which would hide repeats from the traversal.
+    $method = new \ReflectionMethod($this->includeResolver, 'resolveIncludeTree');
+
+    foreach ([TRUE, FALSE] as $is_preview) {
+      $this->pushRequest($is_preview);
+      $included = $method->invoke($this->includeResolver, ['field_related' => []], $data);
+      $this->popRequest();
+      $this->assertCount(1, iterator_to_array($included->getIterator(), FALSE));
     }
   }
 

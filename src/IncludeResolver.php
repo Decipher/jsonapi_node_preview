@@ -134,16 +134,31 @@ class IncludeResolver extends BaseIncludeResolver {
           assert($field_item instanceof EntityReferenceItem);
           // CUSTOM MODIFICATION STARTS.
           // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
-          // Record one entry for each field item. Keep the entity the field
-          // item holds, which in a preview has the changes that are not saved.
-          // Keep the id to load when there is no such entity. For a revisioned
-          // reference, keep the revision id, so a non-default revision resolves
-          // to the right included data. Otherwise keep the plain target id.
-          $references[$target_type][] = [
-            'entity' => $in_preview ? $field_item->entity : NULL,
-            'id' => $is_revision
-              ? $field_item->get('target_revision_id')->getValue()
-              : $field_item->get($field_item::mainPropertyName())->getValue(),
+          // Record one entry for each distinct target. Keep the entity the
+          // field item holds, which in a preview has the changes that are not
+          // saved. Keep the id to load when there is no such entity. For a
+          // revisioned reference, keep the revision id, so a non-default
+          // revision resolves to the right included data. Otherwise keep the
+          // plain target id.
+          $entity = $in_preview ? $field_item->entity : NULL;
+          $id = $is_revision
+            ? $field_item->get('target_revision_id')->getValue()
+            : $field_item->get($field_item::mainPropertyName())->getValue();
+          if ($id === NULL || $id === '') {
+            // An entity that is not saved yet has no id. Keep each one apart.
+            if (!$entity instanceof EntityInterface) {
+              continue;
+            }
+            $key = 'new:' . spl_object_id($entity);
+          }
+          else {
+            $key = ($is_revision ? 'revision:' : 'id:') . $id;
+          }
+          // Core collects unique ids. Do the same, so a target referenced
+          // many times is checked and traversed once. The first wins.
+          $references[$target_type][$key] ??= [
+            'entity' => $entity,
+            'id' => $id,
             'is_revision' => $is_revision,
           ];
           // CUSTOM MODIFICATION ENDS.
