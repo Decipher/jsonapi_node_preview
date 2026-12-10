@@ -16,28 +16,23 @@ use Drupal\jsonapi\JsonApiResource\IncludedData;
 use Drupal\jsonapi\JsonApiResource\LabelOnlyResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceIdentifierInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
-use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi_node_preview\Routing\Routes;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Resolves included resources for an entity or collection of entities.
  *
- * Overwrites several methods from Drupal\jsonapi\IncludeResolver, adding
- * support for $in_preview parameter.
+ * Overwrites Drupal\jsonapi\IncludeResolver so that a node preview includes
+ * the referenced entities held in memory, with the changes that are not saved.
  *
  * @see \Drupal\jsonapi\IncludeResolver
  */
 class IncludeResolver extends BaseIncludeResolver {
 
   /**
-   * The request stack, when available.
+   * The request stack.
    *
-   * Optional so that a container which still holds the old two argument
-   * definition keeps working. Without it, preview detection relies on the
-   * explicit parameter alone.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack|null
+   * @var \Symfony\Component\HttpFoundation\RequestStack
    */
   protected $requestStack;
 
@@ -48,10 +43,10 @@ class IncludeResolver extends BaseIncludeResolver {
    *   The entity type manager.
    * @param \Drupal\jsonapi\Access\EntityAccessChecker $entity_access_checker
    *   The entity access checker.
-   * @param \Symfony\Component\HttpFoundation\RequestStack|null $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
    *   The request stack.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, ?RequestStack $request_stack = NULL) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, RequestStack $request_stack) {
     parent::__construct($entity_type_manager, $entity_access_checker);
     $this->requestStack = $request_stack;
   }
@@ -59,57 +54,34 @@ class IncludeResolver extends BaseIncludeResolver {
   /**
    * Tells whether the current request is a node preview request.
    *
-   * Decorators of this service (jsonapi_resources, for example) call into
-   * this resolver without the preview parameter, so the parameter alone is
-   * not a reliable signal. The route is. This module flags its preview
-   * routes with a route default, which becomes a request attribute.
+   * This module flags its preview routes with a route default, which becomes
+   * a request attribute. Reading it here, not from a parameter, keeps
+   * previews working when another module decorates this service, as
+   * jsonapi_resources does.
    *
    * @see \Drupal\jsonapi_node_preview\Routing\Routes::routes()
    */
   protected function isPreviewRequest(): bool {
-    return (bool) $this->requestStack?->getCurrentRequest()?->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
+    return (bool) $this->requestStack->getCurrentRequest()?->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
   }
 
   /**
    * {@inheritdoc}
    *
-   * Overwrites Drupal\jsonapi\IncludeResolver::resolve() with support for
-   * $in_preview parameter. Due to IncludeResolver::resolve() being marked
-   * internal, keep in sync with that method whenever it changes.
-   *
-   * @param bool $in_preview
-   *   A flag to tell whether data is in preview mode.
-   *
-   * @throws \Drupal\Core\TypedData\Exception\MissingDataException
-   */
-  public function resolve($data, $include_parameter, bool $in_preview = FALSE) {
-    $in_preview = $in_preview || $this->isPreviewRequest();
-    assert($data instanceof ResourceObject || $data instanceof ResourceObjectData);
-    $data = $data instanceof ResourceObjectData ? $data : new ResourceObjectData([$data], 1);
-    $include_tree = static::toIncludeTree($data, $include_parameter);
-    return IncludedData::deduplicate($this->resolveIncludeTree($include_tree, $data, NULL, $in_preview));
-  }
-
-  /**
-   * {@inheritdoc}
-   *
-   * Overwrites Drupal\jsonapi\IncludeResolver::resolveIncludeTree() with
-   * support for $in_preview parameter. Due to
-   * IncludeResolver::resolveIncludeTree() being marked internal, keep in sync
-   * with that method whenever it changes.
+   * Overwrites Drupal\jsonapi\IncludeResolver::resolveIncludeTree() so a
+   * node preview resolves its includes from the entities held in memory. Due
+   * to IncludeResolver::resolveIncludeTree() being marked internal, keep in
+   * sync with that method whenever it changes.
    *
    * Search for "// CUSTOM MODIFICATION" to easily keep track of changed lines
    * in this method.
    *
-   * @param bool $in_preview
-   *   A flag to tell whether data is in preview mode.
-   *
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
-  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL, bool $in_preview = FALSE) {
-    // Decorators call this method directly and cannot pass the preview
-    // parameter, so derive it from the request as well.
-    $in_preview = $in_preview || $this->isPreviewRequest();
+  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL) {
+    // CUSTOM MODIFICATION STARTS.
+    $in_preview = $this->isPreviewRequest();
+    // CUSTOM MODIFICATION ENDS.
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
@@ -250,7 +222,7 @@ class IncludeResolver extends BaseIncludeResolver {
         $targeted_collection = new IncludedData(array_filter($access_checked_entities, function (ResourceIdentifierInterface $resource_object) {
           return !$resource_object->getResourceType()->isInternal();
         }));
-        $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection), $in_preview);
+        $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection));
       }
     }
     return $includes;
