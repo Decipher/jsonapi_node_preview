@@ -62,7 +62,8 @@ class IncludeResolver extends BaseIncludeResolver {
    * @see \Drupal\jsonapi_node_preview\Routing\Routes::routes()
    */
   protected function isPreviewRequest(): bool {
-    return (bool) $this->requestStack->getCurrentRequest()?->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
+    $request = $this->requestStack->getCurrentRequest();
+    return $request !== NULL && (bool) $request->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
   }
 
   /**
