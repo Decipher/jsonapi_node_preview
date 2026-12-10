@@ -6,7 +6,6 @@ use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\TypedData\DataReferenceDefinitionInterface;
 use Drupal\jsonapi\Access\EntityAccessChecker;
@@ -161,7 +160,7 @@ class IncludeResolver extends BaseIncludeResolver {
               // An entity that is not saved yet has no id. Keep each one apart.
               $key = 'new:' . spl_object_id($entity);
             }
-            elseif ($entity instanceof RevisionableInterface) {
+            elseif ($entity->getEntityType()->isRevisionable()) {
               $key = 'revision:' . $entity->getRevisionId();
             }
             else {

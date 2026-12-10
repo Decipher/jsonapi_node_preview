@@ -90,6 +90,19 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $this->createStringField('paragraph', 'text', 'field_text');
     $this->createParagraphField('field_body');
     $this->createParagraphField('field_nested', 'paragraph', 'text');
+    // A reference to an entity type that has no revisions.
+    FieldStorageConfig::create([
+      'field_name' => 'field_people',
+      'entity_type' => 'node',
+      'type' => 'entity_reference',
+      'cardinality' => -1,
+      'settings' => ['target_type' => 'user'],
+    ])->save();
+    FieldConfig::create([
+      'field_name' => 'field_people',
+      'entity_type' => 'node',
+      'bundle' => 'article',
+    ])->save();
     // A revisioned reference to a shared entity, not a composite one.
     FieldStorageConfig::create([
       'field_name' => 'field_pinned',
@@ -383,6 +396,29 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $serializer = $this->container->get('serialization.phpserialize');
     $node = $serializer->decode($serializer->encode($node));
     $this->assertSame(['Edited', 'Brand new'], $this->resolveTexts($node, 'field_body'));
+  }
+
+  /**
+   * Tests that targets without revisions are all included in a preview.
+   *
+   * A file or a user has no revision id. Each one must still be collected on
+   * its own, not under one shared key.
+   */
+  public function testTargetsWithoutRevisionsAreAllIncluded(): void {
+    $first = $this->createUser([], 'first');
+    $second = $this->createUser([], 'second');
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_people' => [$first, $second]]);
+    $node->save();
+
+    foreach ([TRUE, FALSE] as $in_preview) {
+      $names = [];
+      foreach ($this->resolve($node, 'field_people', $in_preview) as $included) {
+        if ($included instanceof ResourceObject) {
+          $names[] = (string) $included->getField('name')->value;
+        }
+      }
+      $this->assertSame(['first', 'second'], $names);
+    }
   }
 
   /**
