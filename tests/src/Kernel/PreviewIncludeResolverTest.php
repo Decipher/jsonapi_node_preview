@@ -18,6 +18,8 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -31,6 +33,8 @@ use Symfony\Component\HttpFoundation\Request;
  *
  * @see \Drupal\jsonapi_node_preview\IncludeResolver
  */
+#[Group('jsonapi_node_preview')]
+#[RunTestsInSeparateProcesses]
 class PreviewIncludeResolverTest extends KernelTestBase {
 
   use UserCreationTrait;

@@ -13,3 +13,6 @@ include:
 variables:
   # Test against Drupal 12 as well as the current major.
   OPT_IN_TEST_NEXT_MAJOR: 1
+  # The kernel tests use paragraphs, which does not declare Drupal 12 support
+  # yet. Let the next major jobs install it anyway.
+  _LENIENT_ALLOW_LIST: paragraphs
