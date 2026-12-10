@@ -14,6 +14,7 @@ use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi_node_preview\Routing\Routes;
+use Drupal\jsonapi_node_preview_decorator_test\DecoratingIncludeResolver;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\paragraphs\Entity\Paragraph;
@@ -89,6 +90,19 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $this->createStringField('paragraph', 'text', 'field_text');
     $this->createParagraphField('field_body');
     $this->createParagraphField('field_nested', 'paragraph', 'text');
+    // A revisioned reference to a shared entity, not a composite one.
+    FieldStorageConfig::create([
+      'field_name' => 'field_pinned',
+      'entity_type' => 'node',
+      'type' => 'entity_reference_revisions',
+      'cardinality' => -1,
+      'settings' => ['target_type' => 'node'],
+    ])->save();
+    FieldConfig::create([
+      'field_name' => 'field_pinned',
+      'entity_type' => 'node',
+      'bundle' => 'article',
+    ])->save();
     FieldStorageConfig::create([
       'field_name' => 'field_related',
       'entity_type' => 'node',
@@ -228,21 +242,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * site, so ordinary requests must keep core behavior.
    */
   public function testNonPreviewReadsFromStorage(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
+    $node = $this->createNodeWithRelated();
+    $this->referenced($node->get('field_related'), 0)->set('title', 'Edited');
 
-    $node = Node::create([
-      'type' => 'article',
-      'title' => 'Test',
-      'field_body' => [$paragraph],
-    ]);
-    $node->save();
-
-    // Edit in memory, then resolve without the preview flag. The saved value
-    // must win.
-    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
-
-    $this->assertSame(['Original'], $this->resolveTexts($node, 'field_body', FALSE));
+    // A preview uses the referenced node held in memory.
+    $this->assertSame(['Edited'], $this->resolveTitles($node, 'field_related'));
+    // Any other request loads it from storage. The saved value must win.
+    $this->assertSame(['Original'], $this->resolveTitles($node, 'field_related', FALSE));
   }
 
   /**
@@ -337,33 +343,65 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests a preview when a decorator calls the include tree directly.
+   * Tests a preview when another module decorates the include resolver.
    *
-   * Modules like jsonapi_resources decorate the include resolver and call
-   * resolveIncludeTree() themselves. The resolver must still detect the
-   * preview from the request, or previews silently serve saved data.
+   * The test module decorates the service the way jsonapi_resources does. It
+   * passes the include tree to this module's resolver, and cannot pass any
+   * preview parameter. The resolver must still detect the preview.
    */
   public function testPreviewDetectedWhenDecorated(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $this->enableModules(['jsonapi_node_preview_decorator_test']);
+    $this->includeResolver = $this->container->get('jsonapi.include_resolver');
+    $this->assertInstanceOf(DecoratingIncludeResolver::class, $this->includeResolver);
+
+    $node = $this->createNodeWithRelated();
+    $this->referenced($node->get('field_related'), 0)->set('title', 'Edited');
+
+    $this->assertSame(['Edited'], $this->resolveTitles($node, 'field_related'));
+    $this->assertSame(['Original'], $this->resolveTitles($node, 'field_related', FALSE));
+  }
+
+  /**
+   * Tests a reference that pins an old revision of a shared entity.
+   *
+   * Only a composite entity, such as a paragraph, belongs to the revision its
+   * parent points to. Any other target is included at its default revision,
+   * as in core. Loading the old revision would need the 'view all revisions'
+   * permission, and deny the include to ordinary users.
+   */
+  public function testPinnedSharedEntityIncludesDefaultRevision(): void {
+    $target = Node::create(['type' => 'article', 'title' => 'One']);
+    $target->save();
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Paragraph']);
     $paragraph->save();
-    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'Test',
+      'field_pinned' => [$target],
+      'field_body' => [$paragraph],
+    ]);
     $node->save();
-    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
 
-    $resource_type = $this->resourceTypeRepository->get('node', $node->bundle());
-    $data = new ResourceObjectData([ResourceObject::createFromEntity($resource_type, $node)], 1);
-    $method = new \ReflectionMethod($this->includeResolver, 'resolveIncludeTree');
+    // The target gets a new default revision. The node still pins the old one.
+    $target->setTitle('Two');
+    $target->setNewRevision(TRUE);
+    $target->save();
 
-    foreach ([TRUE => ['Edited'], FALSE => ['Original']] as $is_preview => $expected) {
-      $this->pushRequest((bool) $is_preview);
+    $this->setUpCurrentUser([], ['access content']);
+    foreach ([FALSE, TRUE] as $in_preview) {
+      $titles = [];
       $texts = [];
-      foreach ($method->invoke($this->includeResolver, ['field_body' => []], $data) as $included) {
-        if ($included instanceof ResourceObject) {
+      foreach ($this->resolve($node, 'field_pinned,field_body', $in_preview) as $included) {
+        $this->assertInstanceOf(ResourceObject::class, $included);
+        if ($included->getResourceType()->getEntityTypeId() === 'node') {
+          $titles[] = (string) $included->getField('title')->value;
+        }
+        else {
           $texts[] = (string) $included->getField('field_text')->value;
         }
       }
-      $this->popRequest();
-      $this->assertSame($expected, $texts);
+      $this->assertSame(['Two'], $titles);
+      $this->assertSame(['Paragraph'], $texts);
     }
   }
 
@@ -434,6 +472,43 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    */
   protected function popRequest(): void {
     $this->container->get('request_stack')->pop();
+  }
+
+  /**
+   * Creates an article that references another saved article.
+   *
+   * @return \Drupal\node\Entity\Node
+   *   The article. Its field_related references an article titled 'Original'.
+   */
+  protected function createNodeWithRelated(): Node {
+    $related = Node::create(['type' => 'article', 'title' => 'Original']);
+    $related->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_related' => [$related]]);
+    $node->save();
+    return $node;
+  }
+
+  /**
+   * Returns the title of every included node.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node to resolve includes for.
+   * @param string $include
+   *   The JSON:API include parameter.
+   * @param bool $in_preview
+   *   TRUE to resolve during a node preview request.
+   *
+   * @return string[]
+   *   The title of each included node.
+   */
+  protected function resolveTitles(Node $node, string $include, bool $in_preview = TRUE): array {
+    $titles = [];
+    foreach ($this->resolve($node, $include, $in_preview) as $included) {
+      if ($included instanceof ResourceObject && $included->getResourceType()->getEntityTypeId() === 'node') {
+        $titles[] = (string) $included->getField('title')->value;
+      }
+    }
+    return $titles;
   }
 
   /**

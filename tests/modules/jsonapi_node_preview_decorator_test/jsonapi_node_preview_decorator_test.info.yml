@@ -1,0 +1,6 @@
+name: 'JSON:API Node Preview decorator test'
+type: module
+description: 'Decorates the include resolver the way jsonapi_resources does.'
+package: Testing
+dependencies:
+  - jsonapi_node_preview:jsonapi_node_preview
