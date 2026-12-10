@@ -9,7 +9,6 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
-use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
 use Drupal\jsonapi\Access\EntityAccessChecker;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
 use Drupal\jsonapi\JsonApiResource\Data;
@@ -146,8 +145,15 @@ class IncludeResolver extends BaseIncludeResolver {
           $includes = IncludedData::merge($includes, new IncludedData([$exception]));
           continue;
         }
-        $target_type = $field_list->getFieldDefinition()->getFieldStorageDefinition()->getSetting('target_type');
+        $storage_definition = $field_list->getFieldDefinition()->getFieldStorageDefinition();
+        $target_type = $storage_definition->getSetting('target_type');
         assert(!empty($target_type));
+        // CUSTOM MODIFICATION STARTS.
+        // A revisioned reference, such as one from entity_reference_revisions,
+        // stores a target revision id. Check for that property, so this module
+        // needs no class from another module.
+        $is_revision = $storage_definition->getPropertyDefinition('target_revision_id') !== NULL;
+        // CUSTOM MODIFICATION ENDS.
         foreach ($field_list as $field_item) {
           assert($field_item instanceof EntityReferenceItem);
           // CUSTOM MODIFICATION STARTS.
@@ -157,7 +163,6 @@ class IncludeResolver extends BaseIncludeResolver {
           // Keep the id to load when there is no such entity. For a revisioned
           // reference, keep the revision id, so a non-default revision resolves
           // to the right included data. Otherwise keep the plain target id.
-          $is_revision = $field_item instanceof EntityReferenceRevisionsItem;
           $references[$target_type][] = [
             'entity' => $in_preview ? $field_item->entity : NULL,
             'id' => $is_revision
