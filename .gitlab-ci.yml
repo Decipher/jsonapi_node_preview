@@ -13,3 +13,6 @@ include:
 variables:
   # Test against Drupal 12 as well as the current major.
   OPT_IN_TEST_NEXT_MAJOR: 1
+  # Only the tests need paragraphs. The module does not. Paragraphs does not
+  # declare Drupal 12 support yet, so let the next major jobs install it.
+  _LENIENT_ALLOW_LIST: paragraphs

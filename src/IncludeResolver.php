@@ -6,10 +6,8 @@ use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\Field\FieldItemListInterface;
-use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
-use Drupal\entity_reference_revisions\Plugin\Field\FieldType\EntityReferenceRevisionsItem;
+use Drupal\Core\TypedData\DataReferenceDefinitionInterface;
 use Drupal\jsonapi\Access\EntityAccessChecker;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
 use Drupal\jsonapi\JsonApiResource\Data;
@@ -17,27 +15,23 @@ use Drupal\jsonapi\JsonApiResource\IncludedData;
 use Drupal\jsonapi\JsonApiResource\LabelOnlyResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceIdentifierInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
-use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
+use Drupal\jsonapi_node_preview\Routing\Routes;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Resolves included resources for an entity or collection of entities.
  *
- * Overwrites several methods from Drupal\jsonapi\IncludeResolver, adding
- * support for $in_preview parameter.
+ * Overwrites Drupal\jsonapi\IncludeResolver so that a node preview includes
+ * the referenced entities held in memory, with the changes that are not saved.
  *
  * @see \Drupal\jsonapi\IncludeResolver
  */
 class IncludeResolver extends BaseIncludeResolver {
 
   /**
-   * The request stack, when available.
+   * The request stack.
    *
-   * Optional so that a container which still holds the old two argument
-   * definition keeps working. Without it, preview detection relies on the
-   * explicit parameter alone.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack|null
+   * @var \Symfony\Component\HttpFoundation\RequestStack
    */
   protected $requestStack;
 
@@ -48,10 +42,10 @@ class IncludeResolver extends BaseIncludeResolver {
    *   The entity type manager.
    * @param \Drupal\jsonapi\Access\EntityAccessChecker $entity_access_checker
    *   The entity access checker.
-   * @param \Symfony\Component\HttpFoundation\RequestStack|null $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
    *   The request stack.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, ?RequestStack $request_stack = NULL) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, RequestStack $request_stack) {
     parent::__construct($entity_type_manager, $entity_access_checker);
     $this->requestStack = $request_stack;
   }
@@ -59,55 +53,35 @@ class IncludeResolver extends BaseIncludeResolver {
   /**
    * Tells whether the current request is a node preview request.
    *
-   * Decorators of this service (jsonapi_resources, for example) call into
-   * this resolver without the preview parameter, so the parameter alone is
-   * not a reliable signal. The route is.
+   * This module flags its preview routes with a route default, which becomes
+   * a request attribute. Reading it here, not from a parameter, keeps
+   * previews working when another module decorates this service, as
+   * jsonapi_resources does.
+   *
+   * @see \Drupal\jsonapi_node_preview\Routing\Routes::routes()
    */
   protected function isPreviewRequest(): bool {
-    $route = $this->requestStack?->getCurrentRequest()?->attributes->get('_route');
-    return is_string($route) && str_ends_with($route, '.individual.preview');
+    $request = $this->requestStack->getCurrentRequest();
+    return $request !== NULL && (bool) $request->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
   }
 
   /**
    * {@inheritdoc}
    *
-   * Overwrites Drupal\jsonapi\IncludeResolver::resolve() with support for
-   * $in_preview parameter. Due to IncludeResolver::resolve() being marked
-   * internal, keep in sync with that method whenever it changes.
-   *
-   * @param bool $in_preview
-   *   A flag to tell whether data is in preview mode.
-   *
-   * @throws \Drupal\Core\TypedData\Exception\MissingDataException
-   */
-  public function resolve($data, $include_parameter, bool $in_preview = FALSE) {
-    $in_preview = $in_preview || $this->isPreviewRequest();
-    assert($data instanceof ResourceObject || $data instanceof ResourceObjectData);
-    $data = $data instanceof ResourceObjectData ? $data : new ResourceObjectData([$data], 1);
-    $include_tree = static::toIncludeTree($data, $include_parameter);
-    return IncludedData::deduplicate($this->resolveIncludeTree($include_tree, $data, NULL, $in_preview));
-  }
-
-  /**
-   * {@inheritdoc}
-   *
-   * Overwrites Drupal\jsonapi\IncludeResolver::resolveIncludeTree() with
-   * support for $in_preview parameter. Due to
-   * IncludeResolver::resolveIncludeTree() being marked internal, keep in sync
-   * with that method whenever it changes.
+   * Overwrites Drupal\jsonapi\IncludeResolver::resolveIncludeTree() so a
+   * node preview resolves its includes from the entities held in memory. Due
+   * to IncludeResolver::resolveIncludeTree() being marked internal, keep in
+   * sync with that method whenever it changes.
    *
    * Search for "// CUSTOM MODIFICATION" to easily keep track of changed lines
    * in this method.
    *
-   * @param bool $in_preview
-   *   A flag to tell whether data is in preview mode.
-   *
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
-  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL, bool $in_preview = FALSE) {
-    // Decorators call this method directly and cannot pass the preview
-    // parameter, so derive it from the request as well.
-    $in_preview = $in_preview || $this->isPreviewRequest();
+  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL) {
+    // CUSTOM MODIFICATION STARTS.
+    $in_preview = $this->isPreviewRequest();
+    // CUSTOM MODIFICATION ENDS.
     $includes = is_null($includes) ? new IncludedData([]) : $includes;
     foreach ($include_tree as $field_name => $children) {
       $references = [];
@@ -146,25 +120,62 @@ class IncludeResolver extends BaseIncludeResolver {
           $includes = IncludedData::merge($includes, new IncludedData([$exception]));
           continue;
         }
-        $target_type = $field_list->getFieldDefinition()->getFieldStorageDefinition()->getSetting('target_type');
-        assert(!empty($target_type));
+        // CUSTOM MODIFICATION STARTS.
+        // A revisioned reference, such as one from entity_reference_revisions,
+        // stores a target revision id. Check for that property, so this module
+        // needs no class from another module.
+        $is_revision = $field_list->getFieldDefinition()->getFieldStorageDefinition()->getPropertyDefinition('target_revision_id') !== NULL;
+        // CUSTOM MODIFICATION ENDS.
         foreach ($field_list as $field_item) {
-          assert($field_item instanceof EntityReferenceItem);
+          if (!($field_item->getDataDefinition()->getPropertyDefinition('entity') instanceof DataReferenceDefinitionInterface)) {
+            continue;
+          }
+
+          if (!($field_item->entity instanceof EntityInterface)) {
+            continue;
+          }
+
+          // Support entity reference fields that don't have the referenced
+          // target type stored in settings.
           // CUSTOM MODIFICATION STARTS.
-          // $references[$target_type][] = $field_item->get($field_item::mainPropertyName())->getValue();
-          // Record one entry for each field item. Keep the entity the field
-          // item holds, which in a preview has the changes that are not saved.
-          // Keep the id to load when there is no such entity. For a revisioned
-          // reference, keep the revision id, so a non-default revision resolves
-          // to the right included data. Otherwise keep the plain target id.
-          $is_revision = $field_item instanceof EntityReferenceRevisionsItem;
-          $references[$target_type][] = [
-            'entity' => $in_preview ? $field_item->entity : NULL,
-            'id' => $is_revision
-              ? $field_item->get('target_revision_id')->getValue()
-              : $field_item->get($field_item::mainPropertyName())->getValue(),
-            'is_revision' => $is_revision,
-          ];
+          // $references[$field_item->entity->getEntityTypeId()][] = $field_item->get($field_item::mainPropertyName())->getValue();
+          $entity = $field_item->entity;
+          $target_type = $entity->getEntityTypeId();
+          // Decide whether to use the entity the field item holds, or to load
+          // the target by id as core does.
+          // - A new entity has no id, so use the entity.
+          // - A revisioned reference to a composite entity, such as a
+          //   paragraph, holds the revision that its parent points to. A
+          //   composite entity belongs to its parent, so that revision is the
+          //   right one, and in a preview it has the changes that are not
+          //   saved.
+          // - A revisioned reference to any other entity may pin an old
+          //   revision of a shared entity. Load it by id, so the default
+          //   revision is included, as in core.
+          // - A plain reference holds the default revision. In a preview, use
+          //   the entity, which has the changes that are not saved.
+          $composite = $is_revision && $entity->getEntityType()->get('entity_revision_parent_id_field');
+          if ($entity->isNew() || ($is_revision ? $composite : $in_preview)) {
+            if ($entity->isNew()) {
+              // An entity that is not saved yet has no id. Keep each one apart.
+              $key = 'new:' . spl_object_id($entity);
+            }
+            elseif ($entity->getEntityType()->isRevisionable()) {
+              $key = 'revision:' . $entity->getRevisionId();
+            }
+            else {
+              $key = 'id:' . $entity->id();
+            }
+            $target = $entity;
+          }
+          else {
+            $target = $field_item->get($field_item::mainPropertyName())->getValue();
+            $key = 'id:' . $target;
+          }
+          // Core collects unique ids. Do the same, so a target referenced many
+          // times is checked and traversed once. Items with the same key point
+          // at the same revision, so keeping one of them is enough.
+          $references[$target_type][$key] ??= $target;
           // CUSTOM MODIFICATION ENDS.
         }
       }
@@ -172,60 +183,20 @@ class IncludeResolver extends BaseIncludeResolver {
       // foreach ($references as $target_type => $ids) {
       //   $entity_storage = $this->entityTypeManager->getStorage($target_type);
       //   $targeted_entities = $entity_storage->loadMultiple(array_unique($ids));
-      foreach ($references as $target_type => $items) {
-        // Build the targeted entities in field order. Use the entity the field
-        // item holds when there is one. Collect the ids of the others so they
-        // load in as few queries as possible. Keep plain ids and revision ids
-        // apart, because they load with different methods.
+      foreach ($references as $target_type => $targets) {
+        // Load the ids in one query, as core does. Keep the entities that were
+        // collected as they are. Keep the field order.
+        $ids = array_filter($targets, 'is_scalar');
+        $loaded = $ids ? $this->entityTypeManager->getStorage($target_type)->loadMultiple(array_unique($ids)) : [];
         $targeted_entities = [];
-        $plain_ids = [];
-        $revision_ids = [];
-        foreach ($items as $delta => $item) {
-          if ($item['entity'] instanceof EntityInterface) {
-            $targeted_entities[$delta] = $item['entity'];
-            continue;
+        foreach ($targets as $key => $target) {
+          if ($target instanceof EntityInterface) {
+            $targeted_entities[$key] = $target;
           }
-          $targeted_entities[$delta] = NULL;
-          // An entity that is not saved yet has no id. It must never go to a
-          // query.
-          if ($item['id'] === NULL || $item['id'] === '') {
-            continue;
-          }
-          if ($item['is_revision']) {
-            $revision_ids[$delta] = $item['id'];
-          }
-          else {
-            $plain_ids[$delta] = $item['id'];
+          elseif (isset($loaded[$target])) {
+            $targeted_entities[$key] = $loaded[$target];
           }
         }
-
-        if ($plain_ids || $revision_ids) {
-          $entity_storage = $this->entityTypeManager->getStorage($target_type);
-          // Load a plain reference by its target id.
-          if ($plain_ids) {
-            $loaded = $entity_storage->loadMultiple(array_unique($plain_ids));
-            foreach ($plain_ids as $delta => $id) {
-              if (isset($loaded[$id])) {
-                $targeted_entities[$delta] = $loaded[$id];
-              }
-            }
-          }
-          // Load a revisioned reference by its revision id, so a non-default
-          // revision resolves to the revision the parent points to, not the
-          // default one. This is the fix for the wrong revision in includes.
-          // The storage of a revisionable entity type implements the revision
-          // interface. Guard for the rare storage that does not.
-          if ($revision_ids && $entity_storage instanceof RevisionableStorageInterface) {
-            $loaded = $entity_storage->loadMultipleRevisions(array_unique($revision_ids));
-            foreach ($revision_ids as $delta => $id) {
-              if (isset($loaded[$id])) {
-                $targeted_entities[$delta] = $loaded[$id];
-              }
-            }
-          }
-        }
-        // Remove the slots that did not resolve to an entity.
-        $targeted_entities = array_filter($targeted_entities);
 
         // A preview must never be cached. Do this for a preview only. This
         // class replaces the include resolver for the whole site, so every
@@ -242,7 +213,7 @@ class IncludeResolver extends BaseIncludeResolver {
         $targeted_collection = new IncludedData(array_filter($access_checked_entities, function (ResourceIdentifierInterface $resource_object) {
           return !$resource_object->getResourceType()->isInternal();
         }));
-        $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection), $in_preview);
+        $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection));
       }
     }
     return $includes;
