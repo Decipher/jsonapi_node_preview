@@ -1,0 +1,6 @@
+services:
+  jsonapi_node_preview_decorator_test.include_resolver:
+    class: Drupal\jsonapi_node_preview_decorator_test\DecoratingIncludeResolver
+    decorates: jsonapi.include_resolver
+    arguments:
+      - '@jsonapi_node_preview_decorator_test.include_resolver.inner'

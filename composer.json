@@ -1,0 +1,14 @@
+{
+    "name": "drupal/jsonapi_node_preview",
+    "description": "Exposes node previews in JSON:API.",
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "homepage": "https://www.drupal.org/project/jsonapi_node_preview",
+    "support": {
+        "issues": "https://www.drupal.org/project/issues/jsonapi_node_preview",
+        "source": "https://git.drupalcode.org/project/jsonapi_node_preview"
+    },
+    "require-dev": {
+        "drupal/entity_reference_revisions": "^1.12"
+    }
+}

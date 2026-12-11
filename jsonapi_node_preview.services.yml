@@ -13,9 +13,13 @@ services:
     class: Drupal\jsonapi_node_preview\Controller\EntityResource
     parent: jsonapi.entity_resource
 
-  # Overwrites @jsonapi.include_resolver.
+  # Overwrites @jsonapi.include_resolver. The request stack lets the
+  # resolver detect a preview request from the route, so the behavior
+  # survives modules that decorate this service (like jsonapi_resources)
+  # and drop the extra parameter at the decoration boundary.
   jsonapi.include_resolver:
     class: Drupal\jsonapi_node_preview\IncludeResolver
     arguments:
       - '@entity_type.manager'
       - '@jsonapi.entity_access_checker'
+      - '@request_stack'
