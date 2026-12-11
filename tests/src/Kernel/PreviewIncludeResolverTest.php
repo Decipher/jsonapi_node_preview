@@ -11,14 +11,13 @@ use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\entity_composite_relationship_test\Entity\EntityTestCompositeRelationship;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi_node_preview\Routing\Routes;
 use Drupal\jsonapi_node_preview_decorator_test\DecoratingIncludeResolver;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
-use Drupal\paragraphs\Entity\Paragraph;
-use Drupal\paragraphs\Entity\ParagraphsType;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
@@ -54,7 +53,8 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     'jsonapi',
     'file',
     'entity_reference_revisions',
-    'paragraphs',
+    'entity_test',
+    'entity_composite_relationship_test',
     'jsonapi_node_preview',
   ];
 
@@ -80,16 +80,15 @@ class PreviewIncludeResolverTest extends KernelTestBase {
 
     $this->installEntitySchema('user');
     $this->installEntitySchema('node');
-    $this->installEntitySchema('paragraph');
+    $this->installEntitySchema('entity_test_composite');
     $this->installSchema('node', ['node_access']);
     $this->installConfig(['system', 'field', 'filter', 'node']);
 
     NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
-    ParagraphsType::create(['id' => 'text', 'label' => 'Text'])->save();
 
-    $this->createStringField('paragraph', 'text', 'field_text');
-    $this->createParagraphField('field_body');
-    $this->createParagraphField('field_nested', 'paragraph', 'text');
+    $this->createStringField('entity_test_composite', 'entity_test_composite', 'field_text');
+    $this->createCompositeField('field_body');
+    $this->createCompositeField('field_nested', 'entity_test_composite', 'entity_test_composite');
     // A reference to an entity type that has no revisions.
     FieldStorageConfig::create([
       'field_name' => 'field_people',
@@ -138,54 +137,54 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests that an edited paragraph is included with its unsaved text.
+   * Tests that an edited composite entity is included with its unsaved text.
    */
-  public function testEditedParagraphUsesInMemoryEntity(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
+  public function testEditedCompositeUsesInMemoryEntity(): void {
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
 
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
 
-    // Edit the paragraph without saving it, the way a preview does.
+    // Edit the composite entity without saving it, the way a preview does.
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
 
     $this->assertSame(['Edited'], $this->resolveTexts($node, 'field_body'));
   }
 
   /**
-   * Tests that a paragraph which was never saved is included.
+   * Tests that a composite entity which was never saved is included.
    *
-   * A new paragraph has no target ID. It must not be dropped, and its empty
-   * ID must never reach an entity storage query.
+   * A new composite entity has no target ID. It must not be dropped, and its
+   * empty ID must never reach an entity storage query.
    */
-  public function testNewParagraphIsIncluded(): void {
+  public function testNewCompositeIsIncluded(): void {
     $node = Node::create(['type' => 'article', 'title' => 'Test']);
     $node->save();
 
     $node->get('field_body')->appendItem(
-      Paragraph::create(['type' => 'text', 'field_text' => 'Brand new'])
+      EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new'])
     );
 
     $this->assertSame(['Brand new'], $this->resolveTexts($node, 'field_body'));
   }
 
   /**
-   * Tests that two unsaved paragraphs are both included.
+   * Tests that two unsaved composite entities are both included.
    *
    * Both have an empty target ID, so an implementation keyed on the target ID
    * keeps only one of them.
    */
-  public function testTwoNewParagraphsAreBothIncluded(): void {
+  public function testTwoNewCompositesAreBothIncluded(): void {
     $node = Node::create(['type' => 'article', 'title' => 'Test']);
     $node->save();
 
-    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'First']));
-    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Second']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'First']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Second']));
 
     $texts = $this->resolveTexts($node, 'field_body');
     sort($texts);
@@ -193,25 +192,25 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests that a saved paragraph and a new one are both included.
+   * Tests that a saved composite entity and a new one are both included.
    *
    * This is the common editing case, and it mixes the in-memory path with the
    * storage fallback in a single field.
    */
-  public function testMixedSavedAndNewParagraphs(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
+  public function testMixedSavedAndNewComposites(): void {
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
 
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
 
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
     $node->get('field_body')->appendItem(
-      Paragraph::create(['type' => 'text', 'field_text' => 'Brand new'])
+      EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new'])
     );
 
     $texts = $this->resolveTexts($node, 'field_body');
@@ -220,14 +219,14 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests that a paragraph nested in a paragraph uses the in-memory entity.
+   * Tests that a nested composite entity uses the in-memory entity.
    */
-  public function testNestedParagraphUsesInMemoryEntity(): void {
-    $child = Paragraph::create(['type' => 'text', 'field_text' => 'Child original']);
+  public function testNestedCompositeUsesInMemoryEntity(): void {
+    $child = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Child original']);
     $child->save();
 
-    $parent = Paragraph::create([
-      'type' => 'text',
+    $parent = EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
       'field_text' => 'Parent',
       'field_nested' => [$child],
     ]);
@@ -271,13 +270,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * apply to previews only, because this service is replaced site wide.
    */
   public function testOrdinaryIncludesRemainCacheable(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
 
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
 
@@ -299,13 +298,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * Tests that a preview response is never cached.
    */
   public function testPreviewIncludesAreUncacheable(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
 
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
 
@@ -324,35 +323,36 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * Tests that a non-default revision loads the right included revision.
    *
    * This is the wrong-revision-in-includes case. A node revision points at a
-   * specific paragraph revision. The resolver must load that revision, not the
-   * default one. This is not a preview: it exercises the site-wide resolver on
-   * an ordinary revision request.
+   * specific composite entity revision. The resolver must load that revision,
+   * not the default one. This is not a preview: it exercises the site-wide
+   * resolver on an ordinary revision request.
    */
-  public function testNonDefaultRevisionLoadsCorrectParagraphRevision(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Revision one']);
-    $paragraph->save();
+  public function testNonDefaultRevisionLoadsCorrectCompositeRevision(): void {
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Revision one']);
+    $composite->save();
 
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
     $first_vid = $node->getRevisionId();
 
-    // Save a second revision with the paragraph text changed.
+    // Save a second revision with the composite entity text changed.
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Revision two');
     $node->setNewRevision(TRUE);
     $node->save();
 
     // Load the first revision and resolve its includes without preview. The
-    // included paragraph must be the first revision, not the current one.
+    // included composite entity must be the first revision, not the current
+    // one.
     $storage = $this->container->get('entity_type.manager')->getStorage('node');
     $old = $storage->loadRevision($first_vid);
     assert($old instanceof Node);
     $this->assertSame(['Revision one'], $this->resolveTexts($old, 'field_body', FALSE));
 
-    // The current revision still resolves to the current paragraph.
+    // The current revision still resolves to the current composite entity.
     $this->assertSame(['Revision two'], $this->resolveTexts($node, 'field_body', FALSE));
   }
 
@@ -379,19 +379,19 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * Tests a preview after the node goes through the preview store.
    *
    * A preview is serialized into the private tempstore and read back. The
-   * changed and new paragraphs must survive that round trip.
+   * changed and new composite entities must survive that round trip.
    */
   public function testPreviewSurvivesSerialization(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
-    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$composite]]);
     $node->save();
 
-    // Change the paragraph the way the form does, and add a new one.
+    // Change the composite entity the way the form does, and add a new one.
     $edited = $this->referenced($node->get('field_body'), 0);
     $edited->set('field_text', 'Edited');
     $edited->setNeedsSave(TRUE);
-    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Brand new']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new']));
 
     // Round trip through the serializer the tempstore uses.
     $serializer = $this->container->get('serialization.phpserialize');
@@ -433,13 +433,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   public function testPinnedSharedEntityIncludesDefaultRevision(): void {
     $target = Node::create(['type' => 'article', 'title' => 'One']);
     $target->save();
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Paragraph']);
-    $paragraph->save();
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Composite']);
+    $composite->save();
     $node = Node::create([
       'type' => 'article',
       'title' => 'Test',
       'field_pinned' => [$target],
-      'field_body' => [$paragraph],
+      'field_body' => [$composite],
     ]);
     $node->save();
 
@@ -448,7 +448,10 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $target->setNewRevision(TRUE);
     $target->save();
 
-    $this->setUpCurrentUser([], ['access content']);
+    // The user can view the node without 'view all revisions'. The test
+    // composite entity has no access handler of its own, so viewing it needs
+    // its admin permission.
+    $this->setUpCurrentUser([], ['access content', 'administer entity_test composite relationship']);
     foreach ([FALSE, TRUE] as $in_preview) {
       $titles = [];
       $texts = [];
@@ -462,7 +465,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
         }
       }
       $this->assertSame(['Two'], $titles);
-      $this->assertSame(['Paragraph'], $texts);
+      $this->assertSame(['Composite'], $texts);
     }
   }
 
@@ -521,13 +524,13 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * fails if that method changes in a way the controller does not follow.
    */
   public function testControllerIncludesUnsavedEntities(): void {
-    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
-    $paragraph->save();
-    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Original']);
+    $composite->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$composite]]);
     $node->save();
 
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
-    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Brand new']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new']));
 
     $request = Request::create('/jsonapi/node/article/' . $node->uuid() . '/preview', 'GET', ['include' => 'field_body']);
     $request->attributes->set(Routes::PREVIEW_ROUTE_FLAG_KEY, TRUE);
@@ -632,7 +635,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Returns the text of every included paragraph.
+   * Returns the text of every included composite entity.
    *
    * @param \Drupal\node\Entity\Node $node
    *   The node to resolve includes for.
@@ -642,12 +645,12 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    *   TRUE to resolve during a node preview request.
    *
    * @return string[]
-   *   The field_text value of each included paragraph.
+   *   The field_text value of each included composite entity.
    */
   protected function resolveTexts(Node $node, string $include, bool $in_preview = TRUE): array {
     $texts = [];
     foreach ($this->resolve($node, $include, $in_preview) as $included) {
-      if ($included instanceof ResourceObject && $included->getResourceType()->getEntityTypeId() === 'paragraph') {
+      if ($included instanceof ResourceObject && $included->getResourceType()->getEntityTypeId() === 'entity_test_composite') {
         $texts[] = (string) $included->getField('field_text')->value;
       }
     }
@@ -694,14 +697,14 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Adds an unlimited paragraph reference field to an entity bundle.
+   * Adds an unlimited composite entity reference field to an entity bundle.
    */
-  protected function createParagraphField(string $field_name, string $entity_type = 'node', string $bundle = 'article'): void {
+  protected function createCompositeField(string $field_name, string $entity_type = 'node', string $bundle = 'article'): void {
     FieldStorageConfig::create([
       'field_name' => $field_name,
       'entity_type' => $entity_type,
       'type' => 'entity_reference_revisions',
-      'settings' => ['target_type' => 'paragraph'],
+      'settings' => ['target_type' => 'entity_test_composite'],
       'cardinality' => FieldStorageConfig::CARDINALITY_UNLIMITED,
     ])->save();
     FieldConfig::create([
@@ -710,8 +713,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
       'bundle' => $bundle,
       'label' => $field_name,
       'settings' => [
-        'handler' => 'default:paragraph',
-        'handler_settings' => ['target_bundles' => ['text' => 'text']],
+        'handler' => 'default:entity_test_composite',
       ],
     ])->save();
   }
