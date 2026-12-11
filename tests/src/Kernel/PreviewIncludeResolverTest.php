@@ -282,6 +282,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node->save();
 
     $includes = $this->resolve($node, 'field_body', FALSE);
+    $this->assertGreaterThan(0, iterator_count($includes->getIterator()));
 
     foreach ($includes as $included) {
       if (!$included instanceof ResourceObject) {
@@ -511,6 +512,40 @@ class PreviewIncludeResolverTest extends KernelTestBase {
 
     $route = $route_provider->getRouteByName('jsonapi.node--article.individual');
     $this->assertNull($route->getDefault(Routes::PREVIEW_ROUTE_FLAG_KEY));
+  }
+
+  /**
+   * Tests the preview controller end to end.
+   *
+   * The controller calls core's getIncludes(), which is internal. This test
+   * fails if that method changes in a way the controller does not follow.
+   */
+  public function testControllerIncludesUnsavedEntities(): void {
+    $paragraph = Paragraph::create(['type' => 'text', 'field_text' => 'Original']);
+    $paragraph->save();
+    $node = Node::create(['type' => 'article', 'title' => 'Test', 'field_body' => [$paragraph]]);
+    $node->save();
+
+    $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
+    $node->get('field_body')->appendItem(Paragraph::create(['type' => 'text', 'field_text' => 'Brand new']));
+
+    $request = Request::create('/jsonapi/node/article/' . $node->uuid() . '/preview', 'GET', ['include' => 'field_body']);
+    $request->attributes->set(Routes::PREVIEW_ROUTE_FLAG_KEY, TRUE);
+    $this->container->get('request_stack')->push($request);
+    try {
+      $controller = $this->container->get('jsonapi_node_preview.entity_resource');
+      $response = $controller->getIndividualNodePreview($node, $request);
+    }
+    finally {
+      $this->popRequest();
+    }
+
+    $texts = [];
+    foreach ($response->getResponseData()->getIncludes() as $included) {
+      $this->assertInstanceOf(ResourceObject::class, $included);
+      $texts[] = (string) $included->getField('field_text')->value;
+    }
+    $this->assertSame(['Edited', 'Brand new'], $texts);
   }
 
   /**
