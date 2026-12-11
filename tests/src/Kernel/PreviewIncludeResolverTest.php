@@ -282,6 +282,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node->save();
 
     $includes = $this->resolve($node, 'field_body', FALSE);
+    $this->assertGreaterThan(0, iterator_count($includes->getIterator()));
 
     foreach ($includes as $included) {
       if (!$included instanceof ResourceObject) {
