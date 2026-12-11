@@ -9,7 +9,6 @@
         "source": "https://git.drupalcode.org/project/jsonapi_node_preview"
     },
     "require-dev": {
-        "drupal/entity_reference_revisions": "^1.12",
-        "drupal/paragraphs": "^1.18"
+        "drupal/entity_reference_revisions": "^1.12"
     }
 }
