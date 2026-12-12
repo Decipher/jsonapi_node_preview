@@ -43,7 +43,7 @@ class ServicesTest extends KernelTestBase {
    */
   public function testServicesLoad(): void {
     $controller = $this->container->get('jsonapi_node_preview.entity_resource');
-    $this->assertInstanceOf(EntityResource::class, $controller);
+    $this->assertSame(EntityResource::class, $controller::class);
     $this->assertInstanceOf(IncludeResolver::class, $this->container->get('jsonapi.include_resolver'));
   }
 

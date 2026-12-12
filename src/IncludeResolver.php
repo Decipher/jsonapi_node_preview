@@ -8,6 +8,7 @@ use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\TypedData\DataReferenceDefinitionInterface;
 use Drupal\jsonapi\Access\EntityAccessChecker;
@@ -123,15 +124,18 @@ class IncludeResolver extends BaseIncludeResolver {
             continue;
           }
 
-          if (!($field_item->entity instanceof EntityInterface)) {
+          // CUSTOM MODIFICATION STARTS.
+          // Core reads the magic $field_item->entity property. Read the
+          // property the check above found instead. It holds the same entity.
+          $entity = $field_item->get('entity')->getValue();
+          if (!($entity instanceof EntityInterface)) {
             continue;
           }
-
+          // CUSTOM MODIFICATION ENDS.
           // Support entity reference fields that don't have the referenced
           // target type stored in settings.
           // CUSTOM MODIFICATION STARTS.
           // Core adds the target id to $references, keyed by the target type.
-          $entity = $field_item->entity;
           $target_type = $entity->getEntityTypeId();
           // Decide whether to use the entity the field item holds, or to load
           // the target by id as core does.
@@ -152,7 +156,7 @@ class IncludeResolver extends BaseIncludeResolver {
               // An entity that is not saved yet has no id. Keep each one apart.
               $key = 'new:' . spl_object_id($entity);
             }
-            elseif ($entity->getEntityType()->isRevisionable()) {
+            elseif ($entity instanceof RevisionableInterface && $entity->getEntityType()->isRevisionable()) {
               $key = 'revision:' . $entity->getRevisionId();
             }
             else {
@@ -176,7 +180,7 @@ class IncludeResolver extends BaseIncludeResolver {
       foreach ($references as $target_type => $targets) {
         // Load the ids in one query, as core does. Keep the entities that were
         // collected as they are. Keep the field order.
-        $ids = array_filter($targets, is_scalar(...));
+        $ids = array_filter($targets, fn($target): bool => is_int($target) || is_string($target));
         $loaded = $ids ? $this->entityTypeManager->getStorage($target_type)->loadMultiple(array_unique($ids)) : [];
         $targeted_entities = [];
         foreach ($targets as $key => $target) {

@@ -42,5 +42,19 @@ parameters:
       messages:
         - '#^Attribute class PHPUnit\\Framework\\Attributes\\.+ does not exist\.$#'
       reportUnmatched: false
+    -
+      # The module replaces JSON:API services by design. Its controller,
+      # include resolver, routes and normalization cacher extend JSON:API
+      # classes that core marks @internal. The test module's decorator extends
+      # one too.
+      identifier: classExtendsInternalClass.classExtendsInternalClass
+      reportUnmatched: false
+    -
+      # Core removed this parent method, so the override that calls it is
+      # dead code. Removing the override is a follow-up of work item 3601394:
+      # https://git.drupalcode.org/project/jsonapi_node_preview/-/work_items/3601394
+      message: '#^Call to an undefined static method Drupal\\jsonapi\\EventSubscriber\\ResourceObjectNormalizationCacher\:\:generateLookupRenderArray\(\)\.$#'
+      identifier: staticMethod.notFound
+      reportUnmatched: false
 
   reportUnmatchedIgnoredErrors: false
