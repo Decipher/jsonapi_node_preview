@@ -13,3 +13,20 @@ include:
 variables:
   # Test against Drupal 12 as well as the current major.
   OPT_IN_TEST_NEXT_MAJOR: 1
+  # The phpunit binary (_PHPUNIT_CONCURRENT: 0) loads phpunit.xml from the
+  # project root. That file is the scaffold config for local and GitHub runs.
+  # This flag points the binary at the DrupalCI config instead.
+  _PHPUNIT_EXTRA: '--no-coverage --configuration=phpunit.gitlab-ci.xml'
+  # run-tests.sh (_PHPUNIT_CONCURRENT: 1, Drupal.org's default since
+  # gitlab_templates 1.17.0) uses core's phpunit config and needs no extra
+  # options. The '-' stops the template copying _PHPUNIT_EXTRA into this
+  # variable, which run-tests.sh rejects.
+  _RUNTESTS_EXTRA: '-'
+  # Use run-tests.sh everywhere, as Drupal.org does, so that other GitLab
+  # instances fail where Drupal.org fails.
+  _PHPUNIT_CONCURRENT: 1
+
+# Every phpunit variant extends this job. One resource group makes them run
+# one at a time, so two variants never share a database server.
+phpunit:
+  resource_group: jsonapi_node_preview-phpunit
