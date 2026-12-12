@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\Controller;
 
 use Drupal\jsonapi\Controller\EntityResource as BaseEntityResource;

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview;
 
 use Drupal\jsonapi\IncludeResolver as BaseIncludeResolver;
@@ -16,6 +18,7 @@ use Drupal\jsonapi\JsonApiResource\LabelOnlyResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceIdentifierInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi_node_preview\Routing\Routes;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -29,25 +32,17 @@ use Symfony\Component\HttpFoundation\RequestStack;
 class IncludeResolver extends BaseIncludeResolver {
 
   /**
-   * The request stack.
-   *
-   * @var \Symfony\Component\HttpFoundation\RequestStack
-   */
-  protected $requestStack;
-
-  /**
    * Constructs a new IncludeResolver.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   The entity type manager.
    * @param \Drupal\jsonapi\Access\EntityAccessChecker $entity_access_checker
    *   The entity access checker.
-   * @param \Symfony\Component\HttpFoundation\RequestStack $request_stack
+   * @param \Symfony\Component\HttpFoundation\RequestStack $requestStack
    *   The request stack.
    */
-  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, RequestStack $request_stack) {
+  public function __construct(EntityTypeManagerInterface $entity_type_manager, EntityAccessChecker $entity_access_checker, protected RequestStack $requestStack) {
     parent::__construct($entity_type_manager, $entity_access_checker);
-    $this->requestStack = $request_stack;
   }
 
   /**
@@ -62,7 +57,7 @@ class IncludeResolver extends BaseIncludeResolver {
    */
   protected function isPreviewRequest(): bool {
     $request = $this->requestStack->getCurrentRequest();
-    return $request !== NULL && (bool) $request->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
+    return $request instanceof Request && (bool) $request->attributes->get(Routes::PREVIEW_ROUTE_FLAG_KEY);
   }
 
   /**
@@ -82,13 +77,10 @@ class IncludeResolver extends BaseIncludeResolver {
     // CUSTOM MODIFICATION STARTS.
     $in_preview = $this->isPreviewRequest();
     // CUSTOM MODIFICATION ENDS.
-    $includes = is_null($includes) ? new IncludedData([]) : $includes;
+    $includes ??= new IncludedData([]);
     foreach ($include_tree as $field_name => $children) {
       $references = [];
       foreach ($data as $resource_object) {
-        // Some objects in the collection may be LabelOnlyResourceObjects or
-        // EntityAccessDeniedHttpException objects.
-        assert($resource_object instanceof ResourceIdentifierInterface);
         $public_field_name = $resource_object->getResourceType()->getPublicName($field_name);
 
         if ($resource_object instanceof LabelOnlyResourceObject) {
@@ -138,7 +130,7 @@ class IncludeResolver extends BaseIncludeResolver {
           // Support entity reference fields that don't have the referenced
           // target type stored in settings.
           // CUSTOM MODIFICATION STARTS.
-          // $references[$field_item->entity->getEntityTypeId()][] = $field_item->get($field_item::mainPropertyName())->getValue();
+          // Core adds the target id to $references, keyed by the target type.
           $entity = $field_item->entity;
           $target_type = $entity->getEntityTypeId();
           // Decide whether to use the entity the field item holds, or to load
@@ -180,13 +172,11 @@ class IncludeResolver extends BaseIncludeResolver {
         }
       }
       // CUSTOM MODIFICATION STARTS.
-      // foreach ($references as $target_type => $ids) {
-      //   $entity_storage = $this->entityTypeManager->getStorage($target_type);
-      //   $targeted_entities = $entity_storage->loadMultiple(array_unique($ids));
+      // Core loads the ids of each target type with loadMultiple().
       foreach ($references as $target_type => $targets) {
         // Load the ids in one query, as core does. Keep the entities that were
         // collected as they are. Keep the field order.
-        $ids = array_filter($targets, 'is_scalar');
+        $ids = array_filter($targets, is_scalar(...));
         $loaded = $ids ? $this->entityTypeManager->getStorage($target_type)->loadMultiple(array_unique($ids)) : [];
         $targeted_entities = [];
         foreach ($targets as $key => $target) {
@@ -207,12 +197,8 @@ class IncludeResolver extends BaseIncludeResolver {
           }
         }
         // CUSTOM MODIFICATION ENDS.
-        $access_checked_entities = array_map(function (EntityInterface $entity) {
-          return $this->entityAccessChecker->getAccessCheckedResourceObject($entity);
-        }, $targeted_entities);
-        $targeted_collection = new IncludedData(array_filter($access_checked_entities, function (ResourceIdentifierInterface $resource_object) {
-          return !$resource_object->getResourceType()->isInternal();
-        }));
+        $access_checked_entities = array_map(fn(EntityInterface $entity) => $this->entityAccessChecker->getAccessCheckedResourceObject($entity), $targeted_entities);
+        $targeted_collection = new IncludedData(array_filter($access_checked_entities, fn(ResourceIdentifierInterface $resource_object): bool => !$resource_object->getResourceType()->isInternal()));
         $includes = static::resolveIncludeTree($children, $targeted_collection, IncludedData::merge($includes, $targeted_collection));
       }
     }
