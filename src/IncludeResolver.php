@@ -74,7 +74,7 @@ class IncludeResolver extends BaseIncludeResolver {
    *
    * @throws \Drupal\Core\TypedData\Exception\MissingDataException
    */
-  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL) {
+  protected function resolveIncludeTree(array $include_tree, Data $data, ?Data $includes = NULL): Data {
     // CUSTOM MODIFICATION STARTS.
     $in_preview = $this->isPreviewRequest();
     // CUSTOM MODIFICATION ENDS.
