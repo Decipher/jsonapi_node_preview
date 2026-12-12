@@ -522,7 +522,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests the preview controller end to end.
+   * Tests the preview controller with a request built by hand.
    *
    * The controller calls core's getIncludes(), which is internal. This test
    * fails if that method changes in a way the controller does not follow.
