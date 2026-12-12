@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\Controller;
 
 use Drupal\jsonapi\Controller\EntityResource as BaseEntityResource;
 use Drupal\jsonapi\Exception\EntityAccessDeniedHttpException;
+use Drupal\jsonapi\JsonApiResource\IncludedData;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi\ResourceResponse;
 use Drupal\node\NodeInterface;
@@ -42,7 +45,11 @@ class EntityResource extends BaseEntityResource {
     }
     $primary_data = new ResourceObjectData([$resource_object], 1);
     // The include resolver detects the preview from the route.
-    return $this->buildWrappedResponse($primary_data, $request, $this->getIncludes($request, $primary_data));
+    $includes = $this->getIncludes($request, $primary_data);
+    // getIncludes() returns the resolved includes, or NullIncludedData when
+    // the request asks for none. Both are IncludedData.
+    assert($includes instanceof IncludedData);
+    return $this->buildWrappedResponse($primary_data, $request, $includes);
   }
 
 }

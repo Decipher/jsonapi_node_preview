@@ -1,0 +1,46 @@
+{
+    "extends": ["config:recommended"],
+    "automerge": false,
+    "rangeStrategy": "bump",
+    "minimumReleaseAge": "7 days",
+    "minimumReleaseAgePackageManagerSync": true,
+    "internalChecksFilter": "strict",
+    "lockFileMaintenance": {
+        "enabled": true,
+        "automerge": false
+    },
+    "dependencyDashboard": {
+        "enabled": true
+    },
+    "pinDigests": true,
+    "branchPrefix": "deps/",
+    "enabledManagers": ["github-actions", "npm"],
+    "packageRules": [
+        {
+            "matchDepNames": ["node", "yarn"],
+            "matchManagers": ["npm"],
+            "enabled": false
+        },
+        {
+            "matchManagers": ["npm"],
+            "matchUpdateTypes": ["major"],
+            "enabled": false
+        },
+        {
+            "matchDatasources": ["docker"],
+            "minimumReleaseAgeBehaviour": "timestamp-optional"
+        },
+        {
+            "matchPackageNames": ["*"],
+            "groupName": "all dependencies",
+            "groupSlug": "all"
+        },
+        {
+            "matchManagers": ["npm"],
+            "matchDepTypes": ["dependencies"],
+            "groupName": "runtime dependencies",
+            "groupSlug": "runtime",
+            "automerge": false
+        }
+    ]
+}

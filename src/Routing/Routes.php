@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Drupal\jsonapi_node_preview\Routing;
 
 use Drupal\jsonapi\ParamConverter\ResourceTypeConverter;
@@ -28,7 +30,8 @@ class Routes extends JsonApiRoutes {
   /**
    * {@inheritdoc}
    */
-  public function routes() {
+  // phpcs:ignore Generic.NamingConventions.ConstructorName.OldStyle -- Overrides core's Routes::routes(). PHP never treats it as a constructor.
+  public function routes(): RouteCollection {
     $routes = new RouteCollection();
 
     foreach ($this->resourceTypeRepository->all() as $resource_type) {

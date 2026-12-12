@@ -12,6 +12,7 @@ use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\entity_composite_relationship_test\Entity\EntityTestCompositeRelationship;
+use Drupal\entity_reference_revisions\EntityNeedsSaveInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi_node_preview\Routing\Routes;
@@ -61,7 +62,9 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   /**
    * The include resolver under test.
    *
-   * @var \Drupal\jsonapi_node_preview\IncludeResolver
+   * This module's resolver, or the test module's decorator of it.
+   *
+   * @var \Drupal\jsonapi\IncludeResolver
    */
   protected $includeResolver;
 
@@ -390,6 +393,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     // Change the composite entity the way the form does, and add a new one.
     $edited = $this->referenced($node->get('field_body'), 0);
     $edited->set('field_text', 'Edited');
+    $this->assertInstanceOf(EntityNeedsSaveInterface::class, $edited);
     $edited->setNeedsSave(TRUE);
     $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new']));
 
@@ -518,7 +522,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests the preview controller end to end.
+   * Tests the preview controller with a request built by hand.
    *
    * The controller calls core's getIncludes(), which is internal. This test
    * fails if that method changes in a way the controller does not follow.
