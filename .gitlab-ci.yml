@@ -13,3 +13,17 @@ include:
 variables:
   # Test against Drupal 12 as well as the current major.
   OPT_IN_TEST_NEXT_MAJOR: 1
+  # Use run-tests.sh everywhere, as Drupal.org does, so that other GitLab
+  # instances fail where Drupal.org fails.
+  _PHPUNIT_CONCURRENT: 1
+
+# Coding standards and static analysis gate a merge, rather than warn.
+phpcs:
+  allow_failure: false
+phpstan:
+  allow_failure: false
+
+# Every phpunit variant extends this job. One resource group makes them run
+# one at a time, so two variants never share a database server.
+phpunit:
+  resource_group: jsonapi_node_preview-phpunit

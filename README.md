@@ -42,5 +42,12 @@ Run `composer require drupal/jsonapi_node_preview`.
 ## CONFIGURATION ##
 Install it and it works. There's no configuration, no UI.
 
+## DEVELOPMENT ##
+The development tools come from [Eddy](https://eddy.drevops.com).
+
+* `make build` builds a Drupal site with the module in `build/`
+* `make lint` checks the code
+* `make test` runs the tests
+
 ## SIMILAR MODULES ##
 Visit https://www.drupal.org/project/graphql_node_preview for a version of this module for GraphQL.
