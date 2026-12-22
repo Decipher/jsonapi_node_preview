@@ -12,6 +12,7 @@ use Drupal\Core\Field\Plugin\Field\FieldType\EntityReferenceItem;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\entity_composite_relationship_test\Entity\EntityTestCompositeRelationship;
+use Drupal\entity_reference_revisions\EntityNeedsSaveInterface;
 use Drupal\jsonapi\JsonApiResource\ResourceObject;
 use Drupal\jsonapi\JsonApiResource\ResourceObjectData;
 use Drupal\jsonapi_node_preview\Routing\Routes;
@@ -61,7 +62,9 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   /**
    * The include resolver under test.
    *
-   * @var \Drupal\jsonapi_node_preview\IncludeResolver
+   * This module's resolver, or the test module's decorator of it.
+   *
+   * @var \Drupal\jsonapi\IncludeResolver
    */
   protected $includeResolver;
 
@@ -183,8 +186,14 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node = Node::create(['type' => 'article', 'title' => 'Test']);
     $node->save();
 
-    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'First']));
-    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Second']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'First',
+    ]));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Second',
+    ]));
 
     $texts = $this->resolveTexts($node, 'field_body');
     sort($texts);
@@ -222,7 +231,10 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * Tests that a nested composite entity uses the in-memory entity.
    */
   public function testNestedCompositeUsesInMemoryEntity(): void {
-    $child = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Child original']);
+    $child = EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Child original',
+    ]);
     $child->save();
 
     $parent = EntityTestCompositeRelationship::create([
@@ -328,7 +340,10 @@ class PreviewIncludeResolverTest extends KernelTestBase {
    * resolver on an ordinary revision request.
    */
   public function testNonDefaultRevisionLoadsCorrectCompositeRevision(): void {
-    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Revision one']);
+    $composite = EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Revision one',
+    ]);
     $composite->save();
 
     $node = Node::create([
@@ -390,8 +405,12 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     // Change the composite entity the way the form does, and add a new one.
     $edited = $this->referenced($node->get('field_body'), 0);
     $edited->set('field_text', 'Edited');
+    $this->assertInstanceOf(EntityNeedsSaveInterface::class, $edited);
     $edited->setNeedsSave(TRUE);
-    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Brand new',
+    ]));
 
     // Round trip through the serializer the tempstore uses.
     $serializer = $this->container->get('serialization.phpserialize');
@@ -433,7 +452,10 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   public function testPinnedSharedEntityIncludesDefaultRevision(): void {
     $target = Node::create(['type' => 'article', 'title' => 'One']);
     $target->save();
-    $composite = EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Composite']);
+    $composite = EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Composite',
+    ]);
     $composite->save();
     $node = Node::create([
       'type' => 'article',
@@ -518,7 +540,7 @@ class PreviewIncludeResolverTest extends KernelTestBase {
   }
 
   /**
-   * Tests the preview controller end to end.
+   * Tests the preview controller with a request built by hand.
    *
    * The controller calls core's getIncludes(), which is internal. This test
    * fails if that method changes in a way the controller does not follow.
@@ -530,7 +552,10 @@ class PreviewIncludeResolverTest extends KernelTestBase {
     $node->save();
 
     $this->referenced($node->get('field_body'), 0)->set('field_text', 'Edited');
-    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create(['type' => 'entity_test_composite', 'field_text' => 'Brand new']));
+    $node->get('field_body')->appendItem(EntityTestCompositeRelationship::create([
+      'type' => 'entity_test_composite',
+      'field_text' => 'Brand new',
+    ]));
 
     $request = Request::create('/jsonapi/node/article/' . $node->uuid() . '/preview', 'GET', ['include' => 'field_body']);
     $request->attributes->set(Routes::PREVIEW_ROUTE_FLAG_KEY, TRUE);
