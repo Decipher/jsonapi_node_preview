@@ -14,6 +14,8 @@ use Drupal\jsonapi\JsonApiResource\Data;
  * include tree to the inner service. It cannot pass any extra parameter.
  *
  * @see \Drupal\jsonapi_resources\IncludeResolver
+ *
+ * @phpstan-ignore classExtendsInternalClass.classExtendsInternalClass (A decorator has to extend this class)
  */
 class DecoratingIncludeResolver extends IncludeResolver {
 
